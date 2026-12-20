@@ -3,10 +3,12 @@ package media
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -61,8 +63,16 @@ func readyEvent(ctx context.Context, db *pgxpool.Pool, mediaID string, attempt i
 		Provenance: &contentv1.Provenance{Collector: "igs", CollectorVersion: buildinfo.Version(), JobIds: jobIDs,
 			Acquisition: contentv1.Acquisition_ACQUISITION_SCRAPED_LOGGED_OUT},
 	}
-	if v := val(user); v != 0 {
+	switch v := val(user); {
+	case v > 0:
 		r.AccountId = normalize.ID(normalize.KindAccount, strconv.FormatInt(v, 10))
+	case v < 0:
+		// An erased person's stand-in (D-098): their replacement id.
+		var rep *string
+		if err := db.QueryRow(ctx, `SELECT replacement_id FROM suppression WHERE stand_pk = $1 LIMIT 1`, v).Scan(&rep); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		r.AccountId = str(rep)
 	}
 	if storedAt != nil {
 		r.StoredAt = timestamppb.New(*storedAt)
