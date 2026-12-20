@@ -161,6 +161,9 @@ var (
 	// public_waiting, checked_recently, ignored, other) or unavailable (503
 	// or 429), refused (401 or 403), invalid (another 4xx) or failed.
 	FBCandidates = counterVec("fb_candidates_total", "Facebook links sent to the Facebook collector's candidate API, by result (fbs's answer, or unavailable, refused, invalid, failed).", "result")
+	// AnalysisIn counts the records igs took from analysis's topics (D-027),
+	// by topic (keyword_variants, candidate_score) and result.
+	AnalysisIn = counterVec("analysis_in_total", "Records taken from analysis's topics, by topic (keyword_variants, candidate_score) and result.", "topic", "result")
 	// DiscoveryCandidatesIn counts the candidates other collectors sent for
 	// Instagram (discovery.candidate.v1), by result: added, known, invalid,
 	// undecodable.

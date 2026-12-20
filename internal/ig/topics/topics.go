@@ -49,6 +49,11 @@ const (
 	// The platform's account requests, which igs consumes
 	// (securebrand.registry.v1).
 	RegistryAccountRequest = "registry.account_request.v1"
+	// analysis's keyword variants (compacted, keyed by the source
+	// KeywordID) and its relevance score per candidate (compacted), which
+	// igs consumes (securebrand.analysis.v1, contracts v1.3.0; D-027).
+	AnalysisKeywordVariants = "analysis.keyword_variants.v1"
+	AnalysisCandidateScore  = "analysis.candidate_score.v1"
 )
 
 // Content lists the content topics igs publishes or reads (REQ-019

@@ -222,6 +222,12 @@ type IGDiscovery struct {
 	// Sources are how candidates are met: tags, coauthors, mentions,
 	// commenters (commenters only with privacy.pii_mode full).
 	Sources []string `koanf:"sources"`
+	// KeywordFile is the owner's keyword list ("term<TAB>language" per
+	// line), loaded into the keyword list each time it changes (D-027).
+	KeywordFile string `koanf:"keyword_file"`
+	// AnalysisIntake takes analysis's keyword variants and candidate scores
+	// (analysis.keyword_variants.v1, analysis.candidate_score.v1; D-027).
+	AnalysisIntake bool `koanf:"analysis_intake"`
 	// LowTier puts a public candidate below the threshold (with
 	// min_followers or more) on the low tier instead of leaving it
 	// unscheduled (owner's D-027: kept but crawled last).

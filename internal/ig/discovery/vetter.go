@@ -245,8 +245,10 @@ func (v *Vetter) listPages(ctx context.Context) error {
 	p := v.Cfg.IG.Discovery.Pages
 	var kinds, keys []string
 	if slices.Contains(p.Kinds, "hashtag") {
-		rows, err := v.DB.Query(ctx, `SELECT DISTINCT ON (grp, language) lower(term) FROM discovery_keywords
-			WHERE enabled AND language IN ('en', 'ar') AND term !~ '[[:space:]''-]' ORDER BY grp, language, id`)
+		// Every one-word term in Arabic or Latin script, variants included
+		// (D-027: search with the variants as with the keyword itself).
+		rows, err := v.DB.Query(ctx, `SELECT DISTINCT lower(term) FROM discovery_keywords
+			WHERE enabled AND NOT ambiguous AND language IN ('en', 'ar') AND term !~ '[[:space:]''-]'`)
 		if err != nil {
 			return err
 		}
@@ -574,7 +576,7 @@ func (v *Vetter) start(ctx context.Context) error {
 	}
 	if n := free - len(list); n > 0 {
 		news, err := pick(`SELECT username, coalesce(user_pk, 0), false FROM discovery_candidates
-			WHERE status = 'new' AND priority >= $1 ORDER BY priority DESC LIMIT $2`, d.MinPriority, n)
+			WHERE status = 'new' AND priority >= $1 ORDER BY analysis_score DESC NULLS LAST, priority DESC LIMIT $2`, d.MinPriority, n)
 		if err != nil {
 			return err
 		}
