@@ -21,6 +21,8 @@ message Author {
   bool is_verified = 3;
   string profile_pic_url = 4;
   bytes author_key = 5;
+  // The display name, when Instagram serves it (D-027: identities shown).
+  string full_name = 6;
 }
 
 // Comment is published on ig.comment.v1, keyed by media_pk. Logged out,

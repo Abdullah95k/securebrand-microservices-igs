@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,6 +104,7 @@ func (e *Emitter) Profile(ctx context.Context, b *kafka.Batch, src Source, p *ig
 
 // Post publishes a post's detail and a metrics sample (keyed by media pk).
 func (e *Emitter) Post(ctx context.Context, b *kafka.Batch, src Source, p *igv1.Post) error {
+	e.dropErased(p)
 	e.stamp(src, "post:"+key(p.MediaPk), p, func(o *commonv1.Observation) { p.Obs = o })
 	if err := b.AddProto(ctx, topics.Post, key(p.MediaPk), p); err != nil {
 		return err
@@ -141,6 +143,18 @@ func (e *Emitter) CommentDeleted(ctx context.Context, b *kafka.Batch, src Source
 		CreatedAt: c.CreatedAt, Status: igv1.CommentStatus_COMMENT_STATUS_DELETED}
 	e.stamp(src, "comment:"+key(c.CommentPk), d, func(o *commonv1.Observation) { d.Obs = o })
 	return b.AddProto(ctx, topics.Comment, key(c.MediaPk), d)
+}
+
+// dropErased leaves an erased account out of a post's tags and co-authors,
+// so nothing more about it is published (D-027 publishes who they are).
+func (e *Emitter) dropErased(p *igv1.Post) {
+	p.Usertags = slices.DeleteFunc(p.Usertags, func(t *igv1.UserTag) bool { return e.erased(t.UserPk) })
+	p.Coauthors = slices.DeleteFunc(p.Coauthors, func(c *igv1.Coauthor) bool { return e.erased(c.UserPk) })
+}
+
+// erased reports whether userPk's data must not be published.
+func (e *Emitter) erased(userPk int64) bool {
+	return userPk != 0 && e.Suppression.AuthorSuppressed(AuthorKey(e.HMACKey, userPk))
 }
 
 // Privatize sets the author key, applies the pseudonymized mode and

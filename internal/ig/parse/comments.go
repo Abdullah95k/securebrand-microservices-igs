@@ -91,6 +91,7 @@ func comment(n gjson.Result, cc CommentContext, rep *walk.Report) *igv1.Comment 
 		c.Author = &igv1.Author{
 			UserPk: walk.Int64(walk.First(u, "pk", "id")), Username: u.Get("username").String(),
 			IsVerified: u.Get("is_verified").Bool(), ProfilePicUrl: u.Get("profile_pic_url").String(),
+			FullName: u.Get("full_name").String(),
 		}
 		c.IsOp = cc.OwnerPK != 0 && c.Author.UserPk == cc.OwnerPK
 	} else {

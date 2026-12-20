@@ -122,6 +122,24 @@ func post(m gjson.Result, base string, rep *walk.Report) (*igv1.Post, []*igv1.Me
 	if p.OwnerPk == 0 {
 		rep.AddOptional("user.pk")
 	}
+	// The owner as the post names it (D-027: identities shown).
+	for _, k := range []string{"user", "owner"} {
+		if o := m.Get(k); o.IsObject() {
+			if p.OwnerUsername == "" {
+				p.OwnerUsername = o.Get("username").String()
+			}
+			if p.OwnerFullName == "" {
+				p.OwnerFullName = o.Get("full_name").String()
+			}
+			if p.OwnerProfilePicUrl == "" {
+				p.OwnerProfilePicUrl = o.Get("profile_pic_url").String()
+			}
+			if v := o.Get("is_verified"); v.Exists() && p.OwnerIsVerified == nil {
+				b := v.Bool()
+				p.OwnerIsVerified = &b
+			}
+		}
+	}
 	if v := m.Get("has_audio"); v.Exists() {
 		b := v.Bool()
 		p.HasAudio = &b
@@ -168,7 +186,13 @@ func post(m gjson.Result, base string, rep *walk.Report) (*igv1.Post, []*igv1.Me
 	}
 	p.Usertags = usertags(m.Get("usertags.in"), 0)
 	for _, c := range m.Get("coauthor_producers").Array() {
-		p.Coauthors = append(p.Coauthors, &igv1.Coauthor{UserPk: walk.Int64(c.Get("pk")), Username: c.Get("username").String()})
+		co := &igv1.Coauthor{UserPk: walk.Int64(c.Get("pk")), Username: c.Get("username").String(),
+			FullName: c.Get("full_name").String(), ProfilePicUrl: c.Get("profile_pic_url").String()}
+		if v := c.Get("is_verified"); v.Exists() {
+			b := v.Bool()
+			co.IsVerified = &b
+		}
+		p.Coauthors = append(p.Coauthors, co)
 	}
 	if mi := m.Get("clips_metadata.music_info"); mi.IsObject() {
 		p.Music = &igv1.Music{
@@ -232,7 +256,12 @@ func post(m gjson.Result, base string, rep *walk.Report) (*igv1.Post, []*igv1.Me
 func usertags(in gjson.Result, child int64) []*igv1.UserTag {
 	var out []*igv1.UserTag
 	for _, t := range in.Array() {
-		ut := &igv1.UserTag{UserPk: walk.Int64(t.Get("user.pk")), Username: t.Get("user.username").String(), ChildMediaPk: child}
+		ut := &igv1.UserTag{UserPk: walk.Int64(t.Get("user.pk")), Username: t.Get("user.username").String(), ChildMediaPk: child,
+			FullName: t.Get("user.full_name").String(), ProfilePicUrl: t.Get("user.profile_pic_url").String()}
+		if v := t.Get("user.is_verified"); v.Exists() {
+			b := v.Bool()
+			ut.IsVerified = &b
+		}
 		if pos := t.Get("position").Array(); len(pos) == 2 {
 			x, y := pos[0].Float(), pos[1].Float()
 			ut.X, ut.Y = &x, &y

@@ -51,6 +51,24 @@ func Filter(ctx context.Context, v Volume, outs []Out) []Out {
 			}
 			continue
 		}
+		if a, ok := o.Msg.(*contentv1.Account); ok && o.Seen {
+			// An account seen on a post or comment: once a day, or again
+			// when its handle, name or verified mark changes.
+			env := a.GetEnvelope()
+			day := time.Now().UTC().Format(time.DateOnly)
+			if t := env.GetObservedAt(); t != nil {
+				day = t.AsTime().UTC().Format(time.DateOnly)
+			}
+			publish, err := v.Publish(ctx, "seen:"+env.GetId(), env.GetContentHash(), day)
+			if err != nil {
+				slog.Warn("igs normalizer: volume rule unavailable; publishing", "err", err)
+				publish = true
+			}
+			if publish {
+				kept = append(kept, o)
+			}
+			continue
+		}
 		m, ok := o.Msg.(*contentv1.Metrics)
 		if !ok {
 			kept = append(kept, o)

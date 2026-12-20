@@ -643,7 +643,7 @@ entities:
     present_pct: 10
     source: post page (HTML with embedded JSON) (usertags, and carousel children's)
     stored_at: posts.usertags (JSON)
-    published_at: Post.usertags; extras.tagged_ids (IDs only)
+    published_at: Post.tagged (handle, display name, URL, picture, verified when served; D-027) and a partial content.account each
     history: latest
     personal_data: true
     notes: 10% of post pages. x and y from 0 to 1.
@@ -655,7 +655,7 @@ entities:
     present_pct: 6
     source: post page (HTML with embedded JSON) (coauthor_producers)
     stored_at: posts.coauthors (JSON); post_owners (role coauthor)
-    published_at: Post.coauthors; content.post.v1 Post.coauthor_ids
+    published_at: Post.coauthors (handle, display name, URL, picture, verified when served; D-027) and a partial content.account each
     history: latest
     personal_data: true
     notes: 6% of post pages. A collaboration also shows in each co-author's reels tab.
