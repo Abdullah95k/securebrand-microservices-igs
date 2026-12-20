@@ -6,6 +6,8 @@ package suppress
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"log/slog"
 	"strconv"
@@ -19,13 +21,29 @@ import (
 type Suppression struct {
 	pool    *pgxpool.Pool
 	mu      sync.RWMutex
-	authors map[string]bool
+	authors map[string]Erased
 	pages   map[int64]bool
+}
+
+// Erased is what replaces an erased person (igs's D-098): their replacement
+// id, the same in every service, and its numeric stand-in. Both are empty
+// for an entry from before replacement ids (its content is redacted).
+type Erased struct {
+	Replacement string
+	Stand       int64
+}
+
+// StandPK is the numeric stand-in for a replacement id in tables that key
+// accounts by a numeric pk: negative, so it never meets a real one, and
+// fixed, so a replay gives the same rows.
+func StandPK(replacement string) int64 {
+	sum := sha256.Sum256([]byte(replacement))
+	return -int64(binary.BigEndian.Uint64(sum[:8])&(1<<62-1)) - 1
 }
 
 // NewSuppression reads the suppression table of pool's schema.
 func NewSuppression(pool *pgxpool.Pool) *Suppression {
-	return &Suppression{pool: pool, authors: map[string]bool{}, pages: map[int64]bool{}}
+	return &Suppression{pool: pool, authors: map[string]Erased{}, pages: map[int64]bool{}}
 }
 
 // AuthorSuppressed reports whether the author's data must be redacted.
@@ -33,9 +51,19 @@ func (s *Suppression) AuthorSuppressed(key []byte) bool {
 	if s == nil || len(key) == 0 {
 		return false
 	}
+	_, ok := s.Replacement(key)
+	return ok
+}
+
+// Replacement returns an erased author's replacement, if they are erased.
+func (s *Suppression) Replacement(key []byte) (Erased, bool) {
+	if s == nil || len(key) == 0 {
+		return Erased{}, false
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.authors[hex.EncodeToString(key)]
+	e, ok := s.authors[hex.EncodeToString(key)]
+	return e, ok
 }
 
 // PageSuppressed reports whether an account (a page or a profile) must not
@@ -54,20 +82,21 @@ func (s *Suppression) Load(ctx context.Context) error {
 	if s.pool == nil {
 		return nil
 	}
-	rows, err := s.pool.Query(ctx, "SELECT subject_type, subject_key FROM suppression")
+	rows, err := s.pool.Query(ctx, "SELECT subject_type, subject_key, coalesce(replacement_id, ''), coalesce(stand_pk, 0) FROM suppression")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	authors, pages := map[string]bool{}, map[int64]bool{}
+	authors, pages := map[string]Erased{}, map[int64]bool{}
 	for rows.Next() {
 		var typ, k string
-		if err := rows.Scan(&typ, &k); err != nil {
+		var e Erased
+		if err := rows.Scan(&typ, &k, &e.Replacement, &e.Stand); err != nil {
 			return err
 		}
 		switch typ {
 		case "author":
-			authors[k] = true
+			authors[k] = e
 		case "page", "profile":
 			// fbs's pages and igs's profiles: accounts, keyed by their id.
 			if id, err := strconv.ParseInt(k, 10, 64); err == nil {
@@ -89,11 +118,24 @@ func (s *Suppression) Add(authorKey []byte, pageID int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(authorKey) > 0 {
-		s.authors[hex.EncodeToString(authorKey)] = true
+		if _, ok := s.authors[hex.EncodeToString(authorKey)]; !ok {
+			s.authors[hex.EncodeToString(authorKey)] = Erased{}
+		}
 	}
 	if pageID != 0 {
 		s.pages[pageID] = true
 	}
+}
+
+// AddErased marks a person erased locally with their replacement (used
+// right after an erasure).
+func (s *Suppression) AddErased(authorKey []byte, e Erased) {
+	if len(authorKey) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authors[hex.EncodeToString(authorKey)] = e
 }
 
 // Run refreshes every interval until ctx is done.

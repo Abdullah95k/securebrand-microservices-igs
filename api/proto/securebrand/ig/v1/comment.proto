@@ -23,6 +23,10 @@ message Author {
   bytes author_key = 5;
   // The display name, when Instagram serves it (D-027: identities shown).
   string full_name = 6;
+  // An erased person's replacement id ("ig:account:erased:<random>",
+  // D-098): set instead of every personal field; user_pk is then igs's
+  // stand-in for it.
+  string erased_id = 7;
 }
 
 // Comment is published on ig.comment.v1, keyed by media_pk. Logged out,
@@ -47,4 +51,7 @@ message Comment {
   // Its author was erased: text and author fields are blank.
   bool redacted = 14;
   optional int64 child_comment_count = 15;
+  // The post's owner, when erased (D-098): their replacement id; owner_pk
+  // is then igs's stand-in for it.
+  string owner_erased_id = 16;
 }

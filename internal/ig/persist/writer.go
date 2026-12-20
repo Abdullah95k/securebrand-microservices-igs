@@ -490,7 +490,7 @@ func (w *Writer) Comments(ctx context.Context, cs []*igv1.Comment) error {
 		months = append(months, c.PostTakenAt.AsTime())
 		postTaken, postMedia = append(postTaken, c.PostTakenAt.AsTime()), append(postMedia, c.MediaPk)
 		rows = append(rows, commentRow(c))
-		if a := c.Author; a != nil && len(a.AuthorKey) > 0 && !c.Redacted {
+		if a := c.Author; a != nil && len(a.AuthorKey) > 0 && !c.Redacted && a.ErasedId == "" {
 			seen := observed(c.Obs)
 			authors[string(a.AuthorKey)] = []any{a.AuthorKey, nilIfZero(a.UserPk), nilIfEmpty(a.Username), a.IsVerified,
 				nilIfEmpty(a.ProfilePicUrl), seen, seen}

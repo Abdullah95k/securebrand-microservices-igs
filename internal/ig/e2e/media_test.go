@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,71 +210,91 @@ func TestErasure(t *testing.T) {
 	discovered := func(pk int64) int {
 		return count(t, s, `SELECT (SELECT count(*) FROM discovery_candidates WHERE user_pk = $1) + (SELECT count(*) FROM discovery_vets WHERE user_pk = $1)`, pk)
 	}
+	one := func(q string, args ...any) int64 {
+		t.Helper()
+		var n int64
+		if err := s.DB.QueryRow(ctx, q, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var key []byte
+	if err := s.DB.QueryRow(ctx, `SELECT author_key FROM comment_authors WHERE author_pk = $1`, authorPK).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	theirs := one(`SELECT count(*) FROM comments WHERE author_pk = $1`, authorPK)
+	// D-098: the author's comments stay, as written, under their
+	// replacement; what describes them goes.
 	var e api.Erasure
 	if code := s.Do(t, admin, "POST", "/v1/erasure-requests", map[string]any{"subject_type": "author", "username": name}, &e); code != http.StatusAccepted {
 		t.Fatalf("author erasure: %d", code)
 	}
 	waitErasure(t, s, admin, e.ID.String())
-	var visible, redacted int
-	if err := s.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT redacted), count(*) FILTER (WHERE redacted AND text IS NULL AND author_pk IS NULL)
-		FROM comments WHERE author_pk = $1 OR (redacted AND author_key IN (SELECT author_key FROM comments WHERE redacted))`, authorPK).Scan(&visible, &redacted); err != nil {
+	var stand int64
+	var repl string
+	if err := s.DB.QueryRow(ctx, `SELECT stand_pk, replacement_id FROM suppression WHERE subject_key = encode($1, 'hex')`, key).Scan(&stand, &repl); err != nil {
 		t.Fatal(err)
 	}
-	if visible != 0 || redacted == 0 {
-		t.Fatalf("after the author erasure: %d visible, %d redacted", visible, redacted)
+	if stand >= 0 || !strings.HasPrefix(repl, "ig:account:erased:") {
+		t.Fatalf("replacement %q, stand-in %d", repl, stand)
 	}
-	var authors int
-	_ = s.DB.QueryRow(ctx, `SELECT count(*) FROM comment_authors WHERE author_pk = $1`, authorPK).Scan(&authors)
-	if authors != 0 {
+	if n := one(`SELECT count(*) FROM comments WHERE author_pk = $1`, authorPK); n != 0 {
+		t.Fatalf("%d comments still name the erased author", n)
+	}
+	if n := one(`SELECT count(*) FROM comments WHERE author_pk = $1 AND NOT redacted AND text IS NOT NULL`, stand); n != theirs || n == 0 {
+		t.Fatalf("%d of the author's %d comments kept as written", n, theirs)
+	}
+	if n := one(`SELECT count(*) FROM comment_authors WHERE author_key = $1`, key); n != 0 {
 		t.Fatalf("the author's row survived")
 	}
 	if n := discovered(authorPK); n != 0 {
 		t.Fatalf("%d discovery rows of the erased author left", n)
 	}
-	// Seen again: stored redacted.
+	// Seen again: stored under the same replacement, nothing personal.
 	s.Wait(t, 3*time.Minute, s.Crawl(t, p.Username, full, lim, nil))
-	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM comments WHERE author_pk = $1`, authorPK).Scan(&visible); err != nil || visible != 0 {
-		t.Fatalf("the erased author's comments were written back: %d %v", visible, err)
+	if n := one(`SELECT count(*) FROM comments WHERE author_pk = $1`, authorPK) + one(`SELECT count(*) FROM comment_authors WHERE author_key = $1`, key); n != 0 {
+		t.Fatalf("the erased author was written back: %d", n)
 	}
 
-	// The whole profile.
+	// The whole profile: its posts and comments stay under the replacement;
+	// the profile, its history and its pictures go.
+	posts := one(`SELECT count(*) FROM posts WHERE owner_pk = $1`, p.PK)
 	if code := s.Do(t, admin, "POST", "/v1/erasure-requests", map[string]any{"subject_type": "profile", "username": p.Username}, &e); code != http.StatusAccepted {
 		t.Fatalf("profile erasure: %d", code)
 	}
 	waitErasure(t, s, admin, e.ID.String())
-	count := func(q string) int {
-		var n int
-		if err := s.DB.QueryRow(ctx, q, p.PK).Scan(&n); err != nil {
-			t.Fatal(err)
+	var pstand int64
+	if err := s.DB.QueryRow(ctx, `SELECT stand_pk FROM suppression s JOIN erasure_requests r ON r.replacement_id = s.replacement_id WHERE r.id = $1`,
+		e.ID).Scan(&pstand); err != nil {
+		t.Fatal(err)
+	}
+	if n := one(`SELECT count(*) FROM posts WHERE owner_pk = $1`, pstand); n != posts || n == 0 {
+		t.Fatalf("%d of the profile's %d posts kept under its replacement", n, posts)
+	}
+	for _, q := range []string{`SELECT count(*) FROM posts WHERE owner_pk = $1`, `SELECT count(*) FROM comments WHERE owner_pk = $1`,
+		`SELECT count(*) FROM profile_snapshots WHERE user_pk = $1`, `SELECT count(*) FROM profiles WHERE user_pk = $1`,
+		`SELECT count(*) FROM media WHERE user_pk = $1`, `SELECT count(*) FROM profile_schedule WHERE user_pk = $1`} {
+		if n := one(q, p.PK); n != 0 {
+			t.Fatalf("%s: %d rows of the erased profile left", q, n)
 		}
-		return n
-	}
-	if n := count(`SELECT count(*) FROM posts WHERE owner_pk = $1`) + count(`SELECT count(*) FROM comments WHERE owner_pk = $1`) +
-		count(`SELECT count(*) FROM highlights WHERE user_pk = $1`) + count(`SELECT count(*) FROM profile_snapshots WHERE user_pk = $1`); n != 0 {
-		t.Fatalf("%d rows of the erased profile left", n)
-	}
-	if count(`SELECT count(*) FROM profiles WHERE user_pk = $1 AND status = 'suppressed' AND username IS NULL`) != 1 {
-		t.Fatal("the profile row is not suppressed")
 	}
 	if n := discovered(p.PK); n != 0 {
 		t.Fatalf("%d discovery rows of the erased profile left", n)
 	}
-	if n := count(`SELECT count(*) FROM discovery_sources WHERE source_pk = $1`) +
-		count(`SELECT sources FROM discovery_candidates WHERE username = 'fan_of_p' AND $1::bigint > 0`); n != 0 {
+	if n := one(`SELECT count(*) FROM discovery_sources WHERE source_pk = $1`, p.PK) +
+		one(`SELECT sources FROM discovery_candidates WHERE username = 'fan_of_p' AND $1::bigint > 0`, p.PK); n != 0 {
 		t.Fatalf("the erased profile still counts in another candidate's audience (%d)", n)
 	}
-	if count(`SELECT count(*) FROM posts WHERE owner_pk = $1`) != 0 {
-		t.Fatal("posts left")
+	if n := one(`SELECT coalesce((stats->>'republished')::bigint, 0) FROM erasure_requests WHERE id = $1`, e.ID); n == 0 {
+		t.Fatal("nothing republished")
 	}
-	// A crawl after the erasure writes nothing of it; the other profile is
-	// untouched.
+	// A crawl after the erasure stores nothing personal and nothing under
+	// the real id; the other profile is untouched.
 	s.Wait(t, 3*time.Minute, s.Crawl(t, p.Username, full, lim, &igstaskv1.ProfileScope{UserPk: p.PK}))
-	if n := count(`SELECT count(*) FROM posts WHERE owner_pk = $1`); n != 0 {
-		t.Fatalf("%d posts written back after the erasure", n)
+	if n := one(`SELECT count(*) FROM posts WHERE owner_pk = $1`, p.PK) + one(`SELECT count(*) FROM profiles WHERE user_pk = $1`, p.PK); n != 0 {
+		t.Fatalf("%d rows written back under the real id after the erasure", n)
 	}
-	var others int
-	_ = s.DB.QueryRow(ctx, `SELECT count(*) FROM posts WHERE owner_pk = $1`, other.PK).Scan(&others)
-	if others == 0 {
+	if one(`SELECT count(*) FROM posts WHERE owner_pk = $1`, other.PK) == 0 {
 		t.Fatal("the other profile's posts went too")
 	}
 }

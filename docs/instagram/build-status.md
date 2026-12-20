@@ -467,3 +467,11 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - It's the size comments serve (about 150 px). Only on jobs that download media (`include_media`). Never for an erased author.
     - Downloads go through the media downloader, straight to the CDN as for all media. No Instagram page or query is added.
     - Switch `ig.privacy.commenter_avatars` (on). Counted in `igs_commenter_avatars_total{result}`.
+    - Merged in #152 (`87e0a71`).
+  - **The owner's D-098 (20 Dec): erasure deletes personal data only.**
+    - What describes the person goes: profile and history, profile pictures (files and rows), commenter row, discovery's reads, bio links, schedule.
+    - Their posts, comments, media and metrics stay with the text as written, under a replacement id. In igs's tables that's a negative stand-in pk (migration 00020: `suppression.replacement_id`, `stand_pk`; `erasure_requests.replacement_id`).
+    - The affected posts and comments are republished as partial records with the replacement and a higher version, and tombstones go out for the account's key.
+    - Later content of theirs is published under the same replacement, with nothing personal. Their profile and pictures are never stored again.
+    - `ig.erasure.mode`: `record` by default (counts only) or `apply`. Replays are idempotent: the first replacement is kept.
+    - No longer published on `ig.erasure.v1`. Still to come: the `lifecycle.erasure.v1` reader, once contracts v1.8.0 is tagged.

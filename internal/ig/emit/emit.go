@@ -98,13 +98,16 @@ func key(n int64) string { return strconv.FormatInt(n, 10) }
 // Profile publishes a profile (keyed by user pk) with its author key.
 func (e *Emitter) Profile(ctx context.Context, b *kafka.Batch, src Source, p *igv1.Profile) error {
 	p.AuthorKey = AuthorKey(e.HMACKey, p.UserPk)
+	if _, ok := e.erasure(p.UserPk); ok {
+		return nil // an erased person's profile is never stored again (D-098)
+	}
 	e.stamp(src, "profile:"+key(p.UserPk), p, func(o *commonv1.Observation) { p.Obs = o })
 	return b.AddProto(ctx, topics.Profile, key(p.UserPk), p)
 }
 
 // Post publishes a post's detail and a metrics sample (keyed by media pk).
 func (e *Emitter) Post(ctx context.Context, b *kafka.Batch, src Source, p *igv1.Post) error {
-	e.dropErased(p)
+	e.replaceErased(p)
 	e.stamp(src, "post:"+key(p.MediaPk), p, func(o *commonv1.Observation) { p.Obs = o })
 	if err := b.AddProto(ctx, topics.Post, key(p.MediaPk), p); err != nil {
 		return err
@@ -121,6 +124,9 @@ func (e *Emitter) Post(ctx context.Context, b *kafka.Batch, src Source, p *igv1.
 // Metrics publishes an engagement sample (the persister stores it only
 // when the counts changed).
 func (e *Emitter) Metrics(ctx context.Context, b *kafka.Batch, src Source, m *igv1.PostMetrics) error {
+	if x, ok := e.erasure(m.OwnerPk); ok && x.Replacement != "" {
+		m.OwnerPk = x.Stand
+	}
 	m.CapturedAt = timestamppb.New(e.now())
 	e.stamp(src, "post_metrics:"+key(m.MediaPk), m, func(o *commonv1.Observation) { m.Obs = o })
 	return b.AddProto(ctx, topics.PostMetrics, key(m.MediaPk), m)
@@ -141,20 +147,44 @@ func (e *Emitter) Comment(ctx context.Context, b *kafka.Batch, src Source, c *ig
 func (e *Emitter) CommentDeleted(ctx context.Context, b *kafka.Batch, src Source, c *igv1.Comment) error {
 	d := &igv1.Comment{CommentPk: c.CommentPk, MediaPk: c.MediaPk, OwnerPk: c.OwnerPk, PostTakenAt: c.PostTakenAt,
 		CreatedAt: c.CreatedAt, Status: igv1.CommentStatus_COMMENT_STATUS_DELETED}
+	if x, ok := e.erasure(d.OwnerPk); ok && x.Replacement != "" {
+		d.OwnerPk, d.OwnerErasedId = x.Stand, x.Replacement
+	}
 	e.stamp(src, "comment:"+key(c.CommentPk), d, func(o *commonv1.Observation) { d.Obs = o })
 	return b.AddProto(ctx, topics.Comment, key(c.MediaPk), d)
 }
 
-// dropErased leaves an erased account out of a post's tags and co-authors,
-// so nothing more about it is published (D-027 publishes who they are).
-func (e *Emitter) dropErased(p *igv1.Post) {
-	p.Usertags = slices.DeleteFunc(p.Usertags, func(t *igv1.UserTag) bool { return e.erased(t.UserPk) })
-	p.Coauthors = slices.DeleteFunc(p.Coauthors, func(c *igv1.Coauthor) bool { return e.erased(c.UserPk) })
+// replaceErased puts an erased person's replacement id where the post names
+// them, as owner, tagged account or co-author, with none of their personal
+// fields (D-098). An erasure from before replacement ids drops them from
+// the tags and co-authors instead.
+func (e *Emitter) replaceErased(p *igv1.Post) {
+	if x, ok := e.erasure(p.OwnerPk); ok && x.Replacement != "" {
+		p.OwnerPk, p.OwnerErasedId = x.Stand, x.Replacement
+		p.OwnerUsername, p.OwnerFullName, p.OwnerProfilePicUrl, p.OwnerIsVerified = "", "", "", nil
+	}
+	p.Usertags = slices.DeleteFunc(p.Usertags, func(t *igv1.UserTag) bool {
+		x, ok := e.erasure(t.UserPk)
+		if ok && x.Replacement != "" {
+			*t = igv1.UserTag{UserPk: x.Stand, ErasedId: x.Replacement, X: t.X, Y: t.Y, ChildMediaPk: t.ChildMediaPk}
+		}
+		return ok && x.Replacement == ""
+	})
+	p.Coauthors = slices.DeleteFunc(p.Coauthors, func(c *igv1.Coauthor) bool {
+		x, ok := e.erasure(c.UserPk)
+		if ok && x.Replacement != "" {
+			*c = igv1.Coauthor{UserPk: x.Stand, ErasedId: x.Replacement}
+		}
+		return ok && x.Replacement == ""
+	})
 }
 
-// erased reports whether userPk's data must not be published.
-func (e *Emitter) erased(userPk int64) bool {
-	return userPk != 0 && e.Suppression.AuthorSuppressed(AuthorKey(e.HMACKey, userPk))
+// erasure returns userPk's replacement when the person is erased.
+func (e *Emitter) erasure(userPk int64) (suppress.Erased, bool) {
+	if userPk <= 0 {
+		return suppress.Erased{}, false
+	}
+	return e.Suppression.Replacement(AuthorKey(e.HMACKey, userPk))
 }
 
 // Privatize sets the author key, applies the pseudonymized mode and
@@ -163,7 +193,19 @@ func (e *Emitter) Privatize(c *igv1.Comment) bool {
 	if c.Author == nil {
 		return true
 	}
+	if x, ok := e.erasure(c.OwnerPk); ok && x.Replacement != "" {
+		c.OwnerPk, c.OwnerErasedId = x.Stand, x.Replacement
+	}
+	if c.Author.ErasedId != "" {
+		return true // already replaced
+	}
 	c.Author.AuthorKey = AuthorKey(e.HMACKey, c.Author.UserPk)
+	if x, ok := e.Suppression.Replacement(c.Author.AuthorKey); ok && x.Replacement != "" {
+		// An erased person's comment keeps its text, under their
+		// replacement id, with none of their personal fields (D-098).
+		c.Author = &igv1.Author{UserPk: x.Stand, AuthorKey: c.Author.AuthorKey, ErasedId: x.Replacement}
+		return true
+	}
 	if e.Suppression.AuthorSuppressed(c.Author.AuthorKey) {
 		c.Author = &igv1.Author{AuthorKey: c.Author.AuthorKey}
 		c.Text = ""
@@ -180,6 +222,21 @@ func (e *Emitter) Privatize(c *igv1.Comment) bool {
 func (e *Emitter) Media(ctx context.Context, b *kafka.Batch, src Source, m *igv1.Media) error {
 	e.stamp(src, "media:"+m.MediaId, m, func(o *commonv1.Observation) { m.Obs = o })
 	return b.AddProto(ctx, topics.Media, m.MediaId, m)
+}
+
+// KeepMedia applies D-098 to a medium before it is published or
+// downloaded: an erased person's profile picture is dropped (false); a
+// medium they own otherwise gets their stand-in.
+func (e *Emitter) KeepMedia(m *igv1.Media) bool {
+	x, ok := e.erasure(m.UserPk)
+	if !ok {
+		return true
+	}
+	if m.OwnerType == "profile" || x.Replacement == "" {
+		return false
+	}
+	m.UserPk = x.Stand
+	return true
 }
 
 // Highlight publishes a highlight (keyed by its owner).

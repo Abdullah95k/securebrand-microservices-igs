@@ -318,6 +318,9 @@ func (d *Deps) media(ctx context.Context, b *kafka.Batch, t *igstaskv1.Task, src
 		}
 	}
 	for _, m := range ms {
+		if !d.Emit.KeepMedia(m) {
+			continue
+		}
 		if err := d.Emit.Media(ctx, b, src, m); err != nil {
 			return queued, err
 		}

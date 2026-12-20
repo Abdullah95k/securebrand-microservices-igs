@@ -86,7 +86,7 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 	maint := &scheduler.Maintenance{DB: db, Cfg: cfg}
 	tierer := &scheduler.Tierer{DB: db, Cfg: cfg}
 	lag := &scheduler.LagGauges{Admin: kadm.NewClient(producer.Client()), Prefix: cfg.Kafka.TopicPrefix}
-	eraser := &iggdpr.Eraser{DB: db, Producer: producer}
+	eraser := &iggdpr.Eraser{DB: db, Producer: producer, HMACKey: []byte(cfg.IG.Privacy.AuthorHMACKey), Mode: cfg.IG.Erasure.Mode}
 	if cfg.S3.Endpoint != "" {
 		if eraser.S3, err = igapp.OpenS3(ctx, cfg, cfg.S3.MediaBucket); err != nil {
 			return err
