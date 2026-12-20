@@ -17,6 +17,8 @@ type Term struct {
 	// Ambiguous: it names its group only when another term matches the
 	// same text too (an ambiguous variant, contracts v1.4.0).
 	Ambiguous bool
+	// ID is the term's contracts.KeywordID, reported on a match (D-094).
+	ID string
 }
 
 // Matcher finds which groups (iraq, kurdistan_region, a governorate) a
@@ -74,21 +76,45 @@ func (m *Matcher) Len() int { return len(m.terms) }
 // Groups returns the groups text names, each once.
 func (m *Matcher) Groups(text string) map[string]bool {
 	out := map[string]bool{}
+	for _, t := range m.matches(text) {
+		out[t.Group] = true
+	}
+	return out
+}
+
+// KeywordIDs returns the contracts KeywordIDs of the terms text names, each
+// once, in the matcher's order (D-094: reported on a match).
+func (m *Matcher) KeywordIDs(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range m.matches(text) {
+		if t.ID != "" && !seen[t.ID] {
+			seen[t.ID] = true
+			out = append(out, t.ID)
+		}
+	}
+	return out
+}
+
+// matches are the terms text names. An ambiguous term counts only when a
+// term that isn't ambiguous matches too.
+func (m *Matcher) matches(text string) []matchTerm {
 	if m == nil || text == "" {
-		return out
+		return nil
 	}
 	w := words(Normalize(text))
+	var out []matchTerm
 	for _, t := range m.terms {
-		if !t.Ambiguous && !out[t.Group] && t.in(w) {
-			out[t.Group] = true
+		if !t.Ambiguous && t.in(w) {
+			out = append(out, t)
 		}
 	}
 	if len(out) == 0 {
-		return out // an ambiguous term alone is no evidence
+		return nil // an ambiguous term alone is no evidence
 	}
 	for _, t := range m.terms {
-		if t.Ambiguous && !out[t.Group] && t.in(w) {
-			out[t.Group] = true
+		if t.Ambiguous && t.in(w) {
+			out = append(out, t)
 		}
 	}
 	return out

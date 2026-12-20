@@ -130,6 +130,7 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			}{
 				{discovery.VariantsGroup, topics.AnalysisKeywordVariants, (&discovery.VariantsIntake{DB: db}).Handle},
 				{discovery.ScoresGroup, topics.AnalysisCandidateScore, (&discovery.ScoresIntake{DB: db}).Handle},
+				{discovery.DiscoveredGroup, topics.AnalysisDiscoveredKeywords, (&discovery.DiscoveredIntake{DB: db}).Handle},
 			} {
 				loops = append(loops, func(ctx context.Context) error {
 					cons, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: c.group, Topics: []string{c.topic},

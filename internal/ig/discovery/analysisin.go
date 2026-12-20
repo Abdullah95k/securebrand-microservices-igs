@@ -18,9 +18,40 @@ import (
 
 // Consumer groups of analysis's compacted topics (D-027).
 const (
-	VariantsGroup = "igs-ig-keyword-variants"
-	ScoresGroup   = "igs-ig-candidate-scores"
+	VariantsGroup   = "igs-ig-keyword-variants"
+	ScoresGroup     = "igs-ig-candidate-scores"
+	DiscoveredGroup = "igs-ig-discovered-keywords"
 )
+
+// DiscoveredIntake stores analysis's discovered keywords
+// (analysis.discovered_keywords.v1, D-094): extra search terms found next to
+// tracked brands, matched and searched like variants at lower trust until
+// they expire. A tombstone stops searching a term.
+type DiscoveredIntake struct{ DB *pgxpool.Pool }
+
+// Handle is the consumer's handler; an undecodable record is skipped.
+func (in *DiscoveredIntake) Handle(ctx context.Context, rec *kgo.Record) error {
+	if rec.Value == nil {
+		metrics.AnalysisIn.WithLabelValues("discovered_keywords", "removed").Inc()
+		return keywords.DropDiscovered(ctx, in.DB, string(rec.Key))
+	}
+	var m analysisv1.DiscoveredKeyword
+	if err := proto.Unmarshal(rec.Value, &m); err != nil || m.GetKeywordId() == "" {
+		metrics.AnalysisIn.WithLabelValues("discovered_keywords", "undecodable").Inc()
+		return nil
+	}
+	d := keywords.Discovered{KeywordID: m.GetKeywordId(), Spelling: m.GetSpelling(), Language: m.GetLanguage(), Group: m.GetGroup(),
+		Score: float64(m.GetScore()), Ambiguous: m.GetAmbiguous()}
+	if t := m.GetExpiresAt(); t != nil && !m.GetPinned() {
+		at := t.AsTime()
+		d.ExpiresAt = &at
+	}
+	if err := keywords.SetDiscovered(ctx, in.DB, d); err != nil {
+		return err
+	}
+	metrics.AnalysisIn.WithLabelValues("discovered_keywords", "stored").Inc()
+	return nil
+}
 
 // VariantsIntake stores analysis's keyword variants
 // (analysis.keyword_variants.v1) in the keyword list, so they are matched
@@ -41,7 +72,7 @@ func (in *VariantsIntake) Handle(ctx context.Context, rec *kgo.Record) error {
 	}
 	vs := make([]keywords.Variant, 0, len(m.GetVariants()))
 	for _, v := range m.GetVariants() {
-		vs = append(vs, keywords.Variant{Spelling: v.GetSpelling(), Language: v.GetLanguage(), Ambiguous: v.GetAmbiguous(),
+		vs = append(vs, keywords.Variant{Spelling: v.GetSpelling(), Language: v.GetLanguage(), Ambiguous: v.GetAmbiguous(), KeywordID: v.GetKeywordId(),
 			Kind: strings.ToLower(strings.TrimPrefix(v.GetKind().String(), "VARIANT_KIND_"))})
 	}
 	if err := keywords.SetVariants(ctx, in.DB, m.GetKeywordId(), m.GetGroup(), m.GetLanguage(), vs); err != nil {

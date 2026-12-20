@@ -454,3 +454,9 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
       - `analysis.candidate_score.v1` (group `igs-ig-candidate-scores`): the score is kept on the candidate (`analysis_score`), and new candidates are vetted in that order first. Nothing is dropped.
       - Metric `igs_analysis_in_total{topic,result}`. Switch `ig.discovery.analysis_intake` (on).
       - Still to do once the new cluster is live: the logged-out keyword search and Explore probes (the platform runs them).
+    - Merged: #148 (`0ee5e6a`), #149 (`cefa2be`), #150 (`cf46b38`). The platform pinned `cf46b38` with `keywordList.secretName: keyword-list`. `fb_candidates` stays off for good: fbs reads `discovery.candidate.v1` aimed at fb itself.
+  - **The owner's D-094 (20 Dec): analysis's discovered keywords** (`analysis.discovered_keywords.v1`, contracts v1.7.0, group `igs-ig-discovered-keywords`):
+    - Extra search terms analysis finds next to tracked brands are stored as source `discovered`, with their `keyword_id`, `score` and `expires_at` (none when pinned). Migration 00019.
+    - They're matched and searched like variants at lower trust: they never replace a listed term, and an ambiguous one counts only with other evidence. An expired term stops; a tombstone disables it.
+    - They become hashtag pages first due after the owner's terms, best score first, within the existing `pages.per_day`.
+    - Every matched term (list, variant, discovered) now reports its contracts KeywordID in `Candidate.relevance.matched_keyword_ids`. Variants keep their own `keyword_id`; list and seed terms derive theirs.

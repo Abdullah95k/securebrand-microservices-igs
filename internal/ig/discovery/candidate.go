@@ -63,7 +63,8 @@ func CandidateEvent(username string, pk int64, vet *Vet, s Sightings, origins []
 		private := vet.Private
 		c.IsPrivate = &private
 		c.Relevance = &contentv1.Relevance{Relevant: &relevant, Score: &score,
-			MatchedRules: CountrySignals(vet.FullName, vet.Biography, vet.Category, "", vet.Links)}
+			MatchedRules:      CountrySignals(vet.FullName, vet.Biography, vet.Category, "", vet.Links),
+			MatchedKeywordIds: MatchedKeywordIDs(vet.FullName + "\n" + vet.Biography + "\n" + vet.Category)}
 	}
 	return key, c, true
 }

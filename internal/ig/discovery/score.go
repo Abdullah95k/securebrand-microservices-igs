@@ -472,3 +472,8 @@ func set(words ...string) map[string]bool {
 	}
 	return m
 }
+
+// MatchedKeywordIDs are the contracts KeywordIDs of the keyword list's
+// terms text names (the list, variants and discovered terms), reported on a
+// candidate (D-094).
+func MatchedKeywordIDs(text string) []string { return places.Load().KeywordIDs(text) }

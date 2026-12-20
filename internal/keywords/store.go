@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	contracts "github.com/abdullah95k/securebrand-contracts"
 	"strconv"
 	"strings"
 	"time"
@@ -198,7 +199,8 @@ func ImportSeed(ctx context.Context, db DB, seed []SeedKeyword) (added int, err 
 // when the table is empty (the seed was never imported), so a caller keeps
 // the embedded seed's matcher instead of matching nothing.
 func Load(ctx context.Context, db DB) (m *Matcher, ok bool, err error) {
-	rows, err := db.Query(ctx, `SELECT normalized, grp, enabled, ambiguous FROM discovery_keywords`)
+	rows, err := db.Query(ctx, `SELECT normalized, grp, enabled AND (expires_at IS NULL OR expires_at > now()), ambiguous,
+		coalesce(keyword_id, ''), term, language FROM discovery_keywords`)
 	if err != nil {
 		return nil, false, err
 	}
@@ -207,11 +209,15 @@ func Load(ctx context.Context, db DB) (m *Matcher, ok bool, err error) {
 	for rows.Next() {
 		var t Term
 		var enabled bool
-		if err := rows.Scan(&t.Normalized, &t.Group, &enabled, &t.Ambiguous); err != nil {
+		var term, lang string
+		if err := rows.Scan(&t.Normalized, &t.Group, &enabled, &t.Ambiguous, &t.ID, &term, &lang); err != nil {
 			rows.Close()
 			return nil, false, err
 		}
 		n++
+		if t.ID == "" && t.Group != "" {
+			t.ID = contracts.KeywordID(t.Group, lang, term)
+		}
 		if enabled {
 			terms = append(terms, t)
 		}
