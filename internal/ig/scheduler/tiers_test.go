@@ -178,3 +178,46 @@ func TestPlace(t *testing.T) {
 		t.Errorf("hot every %v", pl.Interval)
 	}
 }
+
+// D-027: the account score puts the bigger, more relevant, more active
+// account first; an account never vetted counts as at the threshold.
+func TestTiererScores(t *testing.T) {
+	db := testenv.PostgresIG(t)
+	ctx := context.Background()
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.IG.Discovery.Threshold = 4
+	for _, q := range []string{
+		`INSERT INTO profiles (user_pk, username, author_key, follower_count) VALUES (1, 'big', '\x01', 1000000), (2, 'small', '\x02', 100), (3, 'listed', '\x03', 100)`,
+		`INSERT INTO profile_schedule (profile_ref, user_pk, next_run_at, posts_per_day) VALUES ('u:big', 1, now(), 2), ('u:small', 2, now(), 0), ('u:listed', 3, now(), 0)`,
+		`INSERT INTO discovery_candidates (username, user_pk, status, score, decided_at) VALUES ('big', 1, 'registered', 8, now()), ('small', 2, 'below', 1, now())`,
+	} {
+		if _, err := db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tr := &Tierer{DB: db, Cfg: cfg}
+	if err := tr.score(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	rows, err := db.Query(ctx, `SELECT profile_ref, score FROM profile_schedule`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var r string
+		var s float64
+		if err := rows.Scan(&r, &s); err != nil {
+			t.Fatal(err)
+		}
+		got[r] = s
+	}
+	rows.Close()
+	// big: 6 (reach) + 6 (relevance, capped) + log2(15); small: 2 + 0.75; listed: 2 + 3.
+	if !(got["u:big"] > got["u:listed"] && got["u:listed"] > got["u:small"]) || got["u:small"] < 2.7 || got["u:small"] > 2.8 {
+		t.Fatalf("scores %v", got)
+	}
+}

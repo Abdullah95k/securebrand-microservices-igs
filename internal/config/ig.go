@@ -177,6 +177,10 @@ type IGTiers struct {
 	// accounts posting less than weekly). QuietPostsPerWeek 0: no quiet tier.
 	Quiet             time.Duration `koanf:"quiet"`
 	QuietPostsPerWeek float64       `koanf:"quiet_posts_per_week"`
+	// Low is the interval of the low tier: discovered accounts below the
+	// relevance threshold, collected only while the schedule is on time
+	// (owner's D-027, "kept but crawled last"). Never adaptive.
+	Low time.Duration `koanf:"low"`
 	// Auto places profiles that are not pinned: warm at WarmPostsPerDay or
 	// more over AutoWindow, quiet below QuietPostsPerWeek, else long tail,
 	// checked every AutoEvery.
@@ -198,6 +202,11 @@ func (s IGSchedule) TierInterval(tier string) time.Duration {
 			return s.Tiers.Quiet
 		}
 		return 24 * time.Hour
+	case "low":
+		if s.Tiers.Low > 0 {
+			return s.Tiers.Low
+		}
+		return 24 * time.Hour
 	}
 	if s.Tiers.LongTail > 0 {
 		return s.Tiers.LongTail
@@ -213,6 +222,10 @@ type IGDiscovery struct {
 	// Sources are how candidates are met: tags, coauthors, mentions,
 	// commenters (commenters only with privacy.pii_mode full).
 	Sources []string `koanf:"sources"`
+	// LowTier puts a public candidate below the threshold (with
+	// min_followers or more) on the low tier instead of leaving it
+	// unscheduled (owner's D-027: kept but crawled last).
+	LowTier bool `koanf:"low_tier"`
 	// CandidateIntake takes the Instagram accounts other collectors find
 	// (discovery.candidate.v1, target ig) as candidates (D-027).
 	CandidateIntake bool `koanf:"candidate_intake"`

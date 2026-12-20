@@ -72,10 +72,10 @@ func (v *Vetter) scheduleBehind(ctx context.Context) (bool, error) {
 			SELECT 1 FROM profile_schedule
 			WHERE enabled AND next_run_at < now() - $1::int * interval '1 second'
 				AND next_run_at < now() - make_interval(secs => interval_seconds)
-				AND (paused_until IS NULL OR paused_until < now()))
+				AND (paused_until IS NULL OR paused_until < now()) AND tier <> 'low')
 		OR EXISTS (
 			SELECT 1 FROM jobs j JOIN profile_schedule s ON s.profile_ref = j.profile_ref AND s.last_job_id = j.job_id
-			WHERE j.status IN ('queued', 'running', 'finalizing') AND j.kind = 'scheduled'
+			WHERE j.status IN ('queued', 'running', 'finalizing') AND j.kind = 'scheduled' AND s.tier <> 'low'
 				AND j.created_at < now() - make_interval(secs => s.interval_seconds))`, floor).Scan(&behind)
 	return behind, err
 }

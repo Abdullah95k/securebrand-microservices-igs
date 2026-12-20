@@ -61,6 +61,9 @@ func (t *Tierer) Tick(ctx context.Context) error {
 			slog.Debug("tiers: profiles placed", "count", n)
 		}
 	}
+	if err := t.score(ctx); err != nil {
+		return err
+	}
 	rows, err := t.DB.Query(ctx, `SELECT tier, count(*) FROM profile_schedule WHERE enabled GROUP BY tier`)
 	if err != nil {
 		return err
@@ -75,8 +78,34 @@ func (t *Tierer) Tick(ctx context.Context) error {
 		}
 		counts[tier] = float64(n)
 	}
-	for _, tier := range []string{dispatch.TierHot, dispatch.TierWarm, dispatch.TierLongTail, dispatch.TierQuiet, dispatch.TierCustom} {
+	for _, tier := range []string{dispatch.TierHot, dispatch.TierWarm, dispatch.TierLongTail, dispatch.TierQuiet, dispatch.TierLow, dispatch.TierCustom} {
 		metrics.ProfilesByTier.WithLabelValues(tier).Set(counts[tier])
 	}
 	return rows.Err()
+}
+
+// score keeps each enabled profile's account score (owner's D-027): reach
+// (log10 of followers, 0 to about 9), relevance (discovery's score against
+// the threshold, 0 to 6; an account never vetted counts as at the
+// threshold, 3) and activity (log2 of 1 + posts a week). The planner starts
+// due runs in score order.
+func (t *Tierer) score(ctx context.Context) error {
+	thr := t.Cfg.IG.Discovery.Threshold
+	if thr <= 0 {
+		thr = 1
+	}
+	_, err := t.DB.Exec(ctx, `
+		WITH n AS (
+			SELECT s.profile_ref,
+				ln(1 + coalesce(p.follower_count, 0)::float8) / ln(10)
+				+ 3 * least(coalesce((SELECT c.score FROM discovery_candidates c
+						WHERE c.username = lower(substr(s.profile_ref, 3)) OR (s.user_pk IS NOT NULL AND c.user_pk = s.user_pk)
+						ORDER BY c.decided_at DESC NULLS LAST LIMIT 1), $1::float8) / $1::float8, 2)
+				+ ln(1 + 7 * coalesce(s.posts_per_day, 0)::float8) / ln(2) AS score
+			FROM profile_schedule s LEFT JOIN profiles p ON p.user_pk = s.user_pk
+			WHERE s.enabled
+		)
+		UPDATE profile_schedule s SET score = n.score FROM n
+		WHERE s.profile_ref = n.profile_ref AND s.score IS DISTINCT FROM n.score`, thr)
+	return err
 }

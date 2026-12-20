@@ -126,7 +126,7 @@ func schedule(ctx context.Context, s Sources) Check {
 	var secs *float64
 	err := s.DB.QueryRow(ctx, `SELECT count(*), max(extract(epoch FROM now() - next_run_at))::float8 FROM profile_schedule
 		WHERE enabled AND (paused_until IS NULL OR paused_until <= now())
-			AND next_run_at < now() - interval_seconds * interval '1 second'`).Scan(&overdue, &secs)
+			AND next_run_at < now() - interval_seconds * interval '1 second' AND tier <> 'low'`).Scan(&overdue, &secs)
 	if err != nil {
 		return unknown(name, err)
 	}

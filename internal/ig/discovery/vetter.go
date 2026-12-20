@@ -495,6 +495,12 @@ func (v *Vetter) decide(ctx context.Context) error {
 				return fmt.Errorf("register %s: %w", plog.AccountName(pk, "u:"+x.username), err)
 			}
 		}
+		if status == StatusBelow && d.LowTier && vet.Found && !vet.Private && vet.Followers >= d.MinFollowers {
+			if err := RegisterLow(ctx, v.DB, v.Dispatch, v.Cfg, x.username, pk); err != nil {
+				return fmt.Errorf("low tier %s: %w", plog.AccountName(pk, "u:"+x.username), err)
+			}
+			metrics.DiscoveryVets.WithLabelValues("low_tier").Inc()
+		}
 		metrics.DiscoveryVets.WithLabelValues(status).Inc()
 		sb, _ := json.Marshal(sig)
 		seen, _ := json.Marshal(x.s)
@@ -759,12 +765,58 @@ func Register(ctx context.Context, db *pgxpool.Pool, d *dispatch.Dispatcher, cfg
 		return err
 	}
 	ref := "u:" + username
+	params := map[string]any{"profile": username, "discovered": true}
 	_, err = d.Register(ctx, cfg, dispatch.Registration{ClientID: client, Ref: ref, Enabled: true, KeepSchedule: true,
-		BackfillOwner: &client, Params: map[string]any{"profile": username, "discovered": true}})
-	if err == nil && pk != 0 {
-		// A discovered account is known by its pk already.
-		_, err = db.Exec(ctx, `UPDATE profile_schedule SET user_pk = $2 WHERE profile_ref = $1 AND user_pk IS NULL`, ref, pk)
+		BackfillOwner: &client, Params: params})
+	if err != nil {
+		return err
 	}
+	if err := knownPK(ctx, db, ref, pk); err != nil {
+		return err
+	}
+	// An account on the low tier that now reaches the threshold moves to the
+	// regular schedule and gets its full backfill (D-076, D-027).
+	pl, err := dispatch.Place(cfg, "", 0)
+	if err != nil {
+		return err
+	}
+	tag, err := db.Exec(ctx, `UPDATE profile_schedule SET tier = $2, interval_seconds = $3::int, adaptive = $4,
+			tier_changed_at = CASE WHEN $4 THEN NULL ELSE now() END, next_run_at = least(next_run_at, now())
+		WHERE profile_ref = $1 AND tier = 'low'`, ref, pl.Tier, int(pl.Interval.Seconds()), pl.Adaptive)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	yes := true
+	_, err = d.Register(ctx, cfg, dispatch.Registration{ClientID: client, Ref: ref, Enabled: true, KeepSchedule: true,
+		Backfill: &yes, BackfillOwner: &client, Params: params})
+	return err
+}
+
+// RegisterLow puts a public candidate below the threshold on the low tier
+// (owner's D-027, "kept but crawled last"): visited only while every other
+// account is on time, with no backfill until it reaches the threshold. An
+// account already on the schedule keeps its place.
+func RegisterLow(ctx context.Context, db *pgxpool.Pool, d *dispatch.Dispatcher, cfg *config.Config, username string, pk int64) error {
+	client, err := Client(ctx, db)
+	if err != nil {
+		return err
+	}
+	ref := "u:" + username
+	no := false
+	if _, err := d.Register(ctx, cfg, dispatch.Registration{ClientID: client, Ref: ref, Tier: dispatch.TierLow, Enabled: true,
+		KeepSchedule: true, Backfill: &no, BackfillOwner: &client,
+		Params: map[string]any{"profile": username, "discovered": true, "low": true}}); err != nil {
+		return err
+	}
+	return knownPK(ctx, db, ref, pk)
+}
+
+// knownPK records a discovered account's pk on its schedule.
+func knownPK(ctx context.Context, db *pgxpool.Pool, ref string, pk int64) error {
+	if pk == 0 {
+		return nil
+	}
+	_, err := db.Exec(ctx, `UPDATE profile_schedule SET user_pk = $2 WHERE profile_ref = $1 AND user_pk IS NULL`, ref, pk)
 	return err
 }
 

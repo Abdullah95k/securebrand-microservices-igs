@@ -51,6 +51,9 @@ type Planner struct {
 	Dispatch *dispatch.Dispatcher
 	Cfg      *config.Config
 	Redis    *redis.Client
+
+	// onTime: no other profile is behind, so the low tier may run.
+	onTime bool
 }
 
 type due struct {
@@ -85,6 +88,11 @@ func (p *Planner) Tick(ctx context.Context) error {
 			stretch = st.Stretch
 		}
 	}
+	behind, err := Behind(ctx, p.DB, p.Cfg.IG.Schedule.MinInterval)
+	if err != nil {
+		return err
+	}
+	p.onTime = !behind
 	batch := max(p.Cfg.Scheduler.PlannerBatch, 1)
 	start := time.Now()
 	for {
@@ -98,9 +106,28 @@ func (p *Planner) Tick(ctx context.Context) error {
 	}
 	var lag float64
 	_ = p.DB.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM now() - min(next_run_at)), 0) FROM profile_schedule
-		WHERE enabled AND next_run_at <= now()`).Scan(&lag)
+		WHERE enabled AND next_run_at <= now() AND tier <> 'low'`).Scan(&lag)
 	metrics.ScheduleLag.WithLabelValues("ig").Set(math.Max(lag, 0))
 	return nil
+}
+
+// Behind reports whether regular collection is behind: a profile outside
+// the low tier, enabled and not paused, overdue by its own interval (and
+// by floor), or a scheduled run still queued or running a full interval
+// after it started. The low tier runs only while it is not (D-027), and
+// discovery holds its vets.
+func Behind(ctx context.Context, db *pgxpool.Pool, floor time.Duration) (bool, error) {
+	var behind bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM profile_schedule
+			WHERE enabled AND next_run_at < now() - $1::int * interval '1 second'
+				AND next_run_at < now() - make_interval(secs => interval_seconds)
+				AND (paused_until IS NULL OR paused_until < now()) AND tier <> 'low')
+		OR EXISTS (
+			SELECT 1 FROM jobs j JOIN profile_schedule s ON s.profile_ref = j.profile_ref AND s.last_job_id = j.job_id
+			WHERE j.status IN ('queued', 'running', 'finalizing') AND j.kind = 'scheduled' AND s.tier <> 'low'
+				AND j.created_at < now() - make_interval(secs => s.interval_seconds))`, int(floor.Seconds())).Scan(&behind)
+	return behind, err
 }
 
 // batch starts the runs of up to n due profiles and returns how many were
@@ -111,7 +138,8 @@ func (p *Planner) batch(ctx context.Context, n int, stretch float64) (int, error
 		WITH d AS (
 			SELECT profile_ref FROM profile_schedule
 			WHERE enabled AND next_run_at <= now() AND (paused_until IS NULL OR paused_until < now())
-			ORDER BY next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED
+				AND (tier <> 'low' OR $4)
+			ORDER BY score DESC NULLS LAST, next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED
 		)
 		UPDATE profile_schedule s SET
 			next_run_at = now() + make_interval(secs => s.interval_seconds * $3::float8
@@ -121,7 +149,7 @@ func (p *Planner) batch(ctx context.Context, n int, stretch float64) (int, error
 		FROM d WHERE s.profile_ref = d.profile_ref
 		RETURNING s.profile_ref, s.user_pk, s.options, s.max_age_days, s.max_posts, s.last_job_id,
 			coalesce(s.next_profile_read_at <= now(), true), s.interval_seconds`,
-		n, g.Jitter, stretch)
+		n, g.Jitter, stretch, p.onTime)
 	if err != nil {
 		return 0, err
 	}

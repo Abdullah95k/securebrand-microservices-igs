@@ -499,6 +499,10 @@ ig:
       # Adaptive profiles posting fewer than quiet_posts_per_week over
       # auto_window are visited every quiet (owner's D-055). 0: no quiet tier.
       quiet: 24h
+      # The low tier: discovered accounts below the relevance threshold
+      # (discovery.low_tier), visited at this interval only while every
+      # other account is on time; never moved by posting rate (D-027).
+      low: 24h
       quiet_posts_per_week: 0
       auto: true
       warm_posts_per_day: 2
@@ -532,6 +536,11 @@ ig:
     # The Instagram accounts other collectors find (discovery.candidate.v1
     # aimed at ig) become candidates too, origin their platform (D-027).
     candidate_intake: true
+    # A public candidate below the threshold, with min_followers or more,
+    # goes on the low tier: kept and collected last, only while the
+    # schedule is on time, with no backfill until it reaches the threshold
+    # (owner's D-027).
+    low_tier: true
     threshold: 4
     min_priority: 2
     vet_in_flight: 50
