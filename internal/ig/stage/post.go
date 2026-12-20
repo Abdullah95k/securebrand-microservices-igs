@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
@@ -461,6 +462,13 @@ func (s *PostStage) emitComments(ctx context.Context, b *kafka.Batch, t *igstask
 			c["comments_redacted"]++
 		}
 	}
+	// Commenters' pictures (D-097), only on jobs that download media: a
+	// picture is marked sent only once its download is queued.
+	if s.D.Cfg != nil && s.D.Cfg.IG.Privacy.CommenterAvatars && t.GetLimits().GetIncludeMedia() {
+		if _, err := s.D.media(ctx, b, t, src, s.D.avatars(emitted)); err != nil {
+			return 0, 0, err
+		}
+	}
 	return len(res.Comments), older, nil
 }
 
@@ -502,4 +510,44 @@ func (s *PostStage) walled(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1
 	}
 	c["posts_walled_published"]++
 	return done(c)
+}
+
+// avatarSet are the commenters' pictures a crawler already sent (by media
+// id), so a commenter seen on many comments costs one media event; the
+// media pipeline downloads a media id once in any case.
+type avatarSet struct {
+	sync.Mutex
+	ids map[string]bool
+}
+
+const maxAvatarsSent = 200_000
+
+// avatars are the profile pictures of the comments' authors this crawler
+// hasn't sent yet (D-097): a redacted (erased) author has none.
+func (d *Deps) avatars(cs []*igv1.Comment) []*igv1.Media {
+	var out []*igv1.Media
+	set := &d.avatarsSent
+	set.Lock()
+	defer set.Unlock()
+	if set.ids == nil {
+		set.ids = map[string]bool{}
+	}
+	for _, c := range cs {
+		a := c.GetAuthor()
+		if c.Redacted || a == nil || a.UserPk == 0 || a.ProfilePicUrl == "" {
+			continue
+		}
+		m := parse.ProfilePicMedia(a.UserPk, a.ProfilePicUrl)
+		if set.ids[m.MediaId] {
+			metrics.CommenterAvatars.WithLabelValues("seen").Inc()
+			continue
+		}
+		if len(set.ids) >= maxAvatarsSent {
+			set.ids = map[string]bool{}
+		}
+		set.ids[m.MediaId] = true
+		metrics.CommenterAvatars.WithLabelValues("sent").Inc()
+		out = append(out, m)
+	}
+	return out
 }

@@ -295,3 +295,44 @@ func waitErasure(t *testing.T, s *Stack, key, id string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+// D-097: with media collected, each commenter's profile picture is stored
+// as media owned by their account and downloaded, once per picture.
+func TestCommenterAvatars(t *testing.T) {
+	sp := spec()
+	sp.Profiles, sp.PostsPerProfile = 1, 2
+	s := Start(t, Options{Spec: sp})
+	s.StartMedia(t)
+	ctx := context.Background()
+	lim := s.Limits()
+	lim.IncludeMedia, lim.IncludeComments = true, true
+	p := s.World.Profiles()[0]
+	s.Wait(t, 3*time.Minute, s.Crawl(t, p.Username, full, lim, nil))
+	var commenters int
+	if err := s.DB.QueryRow(ctx, `SELECT count(DISTINCT author_pk) FROM comments c JOIN posts p ON p.media_pk = c.media_pk
+		WHERE p.owner_pk = $1 AND author_pk IS NOT NULL AND author_pk <> $1`, p.PK).Scan(&commenters); err != nil {
+		t.Fatal(err)
+	}
+	if commenters == 0 {
+		t.Skip("the fake world gave this profile's posts no comments")
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		var ready, rows int
+		if err := s.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status = 'ready'), count(*) FROM media
+			WHERE owner_type = 'profile' AND user_pk <> $1`, p.PK).Scan(&ready, &rows); err != nil {
+			t.Fatal(err)
+		}
+		if rows != commenters {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d commenter pictures for %d commenters, want one each", rows, commenters)
+			}
+			continue
+		}
+		if ready == rows {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d commenter pictures downloaded", ready, rows)
+		}
+	}
+}

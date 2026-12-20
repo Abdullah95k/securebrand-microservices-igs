@@ -321,6 +321,10 @@ type IGDiscoveryAudience struct {
 // IGPrivacy keeps igs's person keys apart from fbs's (ADR 0005 §1).
 type IGPrivacy struct {
 	PIIMode string `koanf:"pii_mode"`
+	// CommenterAvatars sends each commenter's profile picture as media
+	// owned by their account, once and again when it changes (owner's
+	// D-097), on jobs that collect media.
+	CommenterAvatars bool `koanf:"commenter_avatars"`
 	// AuthorHMACKey keys author_key = HMAC(key, "ig:user:" + pk).
 	AuthorHMACKey string `koanf:"author_hmac_key"`
 }
