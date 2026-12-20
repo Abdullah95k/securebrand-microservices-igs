@@ -355,6 +355,15 @@ ig:
   # links, website, linked page), each sent once to the Facebook
   # collector's candidate API, and again only when the bio changes (D-065).
   # Off until the platform sets the address and the key's Secret.
+  # Erasure (owner's D-098): only personal data is deleted; the person's
+  # posts, comments and media stay under a replacement id, republished with
+  # it. record counts what each erasure would change and changes nothing;
+  # apply carries it out (the platform switches it). intake reads the
+  # requests on lifecycle.erasure.v1 (group igs-erasure), with the admin
+  # API's alongside.
+  erasure:
+    mode: record
+    intake: true
   fb_candidates:
     enabled: false
     url: ""

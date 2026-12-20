@@ -49,6 +49,8 @@ message UserTag {
   string full_name = 6;
   string profile_pic_url = 7;
   optional bool is_verified = 8;
+  // An erased person's replacement id (D-098), as in Author.erased_id.
+  string erased_id = 9;
 }
 
 // Coauthor is a collab post's other owner.
@@ -59,6 +61,8 @@ message Coauthor {
   string full_name = 3;
   string profile_pic_url = 4;
   optional bool is_verified = 5;
+  // An erased person's replacement id (D-098), as in Author.erased_id.
+  string erased_id = 6;
 }
 
 message Music {
@@ -133,6 +137,9 @@ message Post {
   string owner_full_name = 36;
   string owner_profile_pic_url = 37;
   optional bool owner_is_verified = 38;
+  // An erased owner's replacement id (D-098); owner_pk is then igs's
+  // stand-in for it and the owner_* fields are empty.
+  string owner_erased_id = 39;
 }
 
 // PostMetrics is published on ig.post_metrics.v1 when a post's counts

@@ -748,9 +748,11 @@ A scheduled run is one profile task plus up to `ig.schedule.post_refresh_per_run
 
 ## Erasure requests
 
-`POST /v1/erasure-requests` records a request; the scheduler's eraser carries it out within seconds:
-- it deletes the subject's rows and media;
-- it adds the subject to the suppression list, so later crawls drop or redact them (`igs_persist_suppressed_total`);
-- it publishes `ig.erasure.v1`.
+Requests come from `lifecycle.erasure.v1` (platform `ig`, group `igs-erasure`, carrying the shared replacement id; switch `ig.erasure.intake`, counted in `igs_erasure_in_total{result}`) and from the admin API's `POST /v1/erasure-requests` (which picks its own replacement id). The scheduler's eraser carries each out within seconds, under the owner's D-098 (only personal data is deleted):
+- **Deleted:** what describes the person. That's their profile and its history, their profile pictures (files and rows), their commenter row, discovery's reads of them, the Facebook links from their bio and their schedule.
+- **Kept:** their posts, comments, media and metrics, with the text as written. They're kept under a replacement id (`ig:account:erased:<random>`) and, in igs's tables, a negative stand-in pk.
+- **Republished:** the affected posts and comments, as partial records with the replacement id and a higher version. Tombstones go out for the person's key on `content.account` and `content.account_snapshot`.
+- **Suppression:** the person's keyed hash is mapped to the replacement. Later crawls publish their content under it and never store their personal fields again.
+- **Mode:** `ig.erasure.mode` is `record` (the default: counts only, status `recorded`) or `apply` (status `done`). Recorded requests are applied once the mode is `apply`.
 
 `GET /v1/erasure-requests/{id}` shows the progress.

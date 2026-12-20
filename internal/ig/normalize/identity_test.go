@@ -108,3 +108,40 @@ func TestSeenAccountsOncePerDay(t *testing.T) {
 		t.Fatalf("after a rename: %d", n)
 	}
 }
+
+// D-098: content collected after an erasure names the person by their
+// replacement id alone, and makes no account record for them.
+func TestErasedPublishedAsReplacement(t *testing.T) {
+	repl := "ig:account:erased:abc"
+	p := &igv1.Post{Obs: obs(), MediaPk: 12, Shortcode: "C2", OwnerPk: -5, OwnerErasedId: repl, TakenAt: timestamppb.New(at),
+		Usertags:  []*igv1.UserTag{{UserPk: -5, ErasedId: repl}, {UserPk: 8, Username: "kept"}},
+		Coauthors: []*igv1.Coauthor{{UserPk: -5, ErasedId: repl}}, Status: igv1.PostStatus_POST_STATUS_VISIBLE}
+	outs := Map(p)
+	conform(t, outs)
+	var post *contentv1.Post
+	for _, o := range outs {
+		if v, ok := o.Msg.(*contentv1.Post); ok {
+			post = v
+		}
+	}
+	if post.GetAccountId() != repl || post.GetAccount().GetId() != repl || post.GetAccount().GetHandle() != "" ||
+		post.GetTagged()[0].GetId() != repl || len(post.GetCoauthors()) != 0 {
+		t.Fatalf("post %v", post)
+	}
+	if s := seenOf(outs); len(s) != 1 || s["kept"] == nil {
+		t.Fatalf("seen %v, want only the other account", s)
+	}
+	c := &igv1.Comment{Obs: obs(), CommentPk: 7, MediaPk: 12, OwnerPk: -5, OwnerErasedId: repl, Text: "as written", CreatedAt: timestamppb.New(at),
+		Author: &igv1.Author{UserPk: -5, ErasedId: repl}}
+	outs = Map(c)
+	conform(t, outs)
+	for _, o := range outs {
+		if v, ok := o.Msg.(*contentv1.Comment); ok && (v.GetAccountId() != repl || v.GetAuthor().GetAccount().GetId() != repl ||
+			v.GetAuthor().GetAccount().GetHandle() != "" || v.GetText().GetText() != "as written") {
+			t.Fatalf("comment %v", v)
+		}
+	}
+	if s := seenOf(outs); len(s) != 0 {
+		t.Fatalf("an erased author got an account record: %v", s)
+	}
+}

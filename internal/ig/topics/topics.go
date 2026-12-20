@@ -56,6 +56,9 @@ const (
 	AnalysisCandidateScore  = "analysis.candidate_score.v1"
 	// analysis's discovered keywords (compacted, keyed by KeywordID; D-094).
 	AnalysisDiscoveredKeywords = "analysis.discovered_keywords.v1"
+	// Erasure requests (compacted, keyed by the subject; contracts v1.8.0,
+	// D-098), which igs consumes for platform ig.
+	LifecycleErasure = "lifecycle.erasure.v1"
 )
 
 // Content lists the content topics igs publishes or reads (REQ-019

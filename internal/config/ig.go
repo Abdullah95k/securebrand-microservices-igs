@@ -102,6 +102,9 @@ type IG struct {
 	// (registry.account_request.v1, REQ-019 item 4.3). Off until the
 	// owner turns it on.
 	AccountRequests IGAccountRequests `koanf:"account_requests"`
+	// Erasure configures erasure (owner's D-098): only personal data is
+	// deleted; content stays under a replacement id.
+	Erasure IGErasure `koanf:"erasure"`
 	// FBCandidates sends the facebook.com links on monitored accounts'
 	// profiles to the Facebook collector (D-065). Off by default.
 	FBCandidates IGFBCandidates `koanf:"fb_candidates"`
@@ -385,6 +388,9 @@ func (c *Config) validateIG() []error {
 			errs = append(errs, errors.New("ig.discovery.audience: min_commenters, posts and max_comments must be 1 or more"))
 		}
 	}
+	if m := g.Erasure.Mode; m != "record" && m != "apply" {
+		errs = append(errs, fmt.Errorf("ig.erasure.mode %q must be record or apply", m))
+	}
 	if f := g.FBCandidates; f.Enabled {
 		if u, err := url.Parse(f.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, errors.New("ig.fb_candidates.url must be an http or https address"))
@@ -465,6 +471,15 @@ func (c *Config) validateIG() []error {
 // BudgetOn reports whether a daily budget is set.
 func (g IG) BudgetOn() bool {
 	return g.Budget.Enabled && (g.Budget.RequestsPerDay > 0 || g.Budget.BytesPerDay > 0)
+}
+
+// IGErasure configures erasure requests.
+type IGErasure struct {
+	// Mode: record (count what each erasure would change, change nothing)
+	// or apply.
+	Mode string `koanf:"mode"`
+	// Intake reads lifecycle.erasure.v1 (group igs-erasure) for platform ig.
+	Intake bool `koanf:"intake"`
 }
 
 // IGFBCandidates configures the hand-off of Facebook links to fbs's

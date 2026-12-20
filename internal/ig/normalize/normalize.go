@@ -143,6 +143,10 @@ func contentHash(m proto.Message) string {
 // seal sets the envelope's hash, version and event ID once the message is
 // complete: event_id is the SHA-256 of "<id>|<observed_at µs>|<hash>", the
 // contract's recommendation, so a redelivered observation keeps its ID.
+// Seal finishes an envelope (content hash, version, event id), for records
+// built outside the mapping (the eraser's republished ones).
+func Seal(env *contentv1.Envelope, m proto.Message) { seal(env, m) }
+
 func seal(env *contentv1.Envelope, m proto.Message) {
 	env.ContentHash = contentHash(m)
 	us := int64(0)
@@ -276,6 +280,10 @@ func seen(out []Out, o *commonv1.Observation, refs ...*contentv1.AccountRef) []O
 	}
 	return out
 }
+
+// erasedRef is an erased person's reference (D-098): their replacement id
+// alone.
+func erasedRef(id string) *contentv1.AccountRef { return &contentv1.AccountRef{Id: id} }
 
 // accountRef is a reference to an Instagram account.
 func accountRef(userPk int64, username string) *contentv1.AccountRef {
@@ -517,6 +525,10 @@ func post(p *igv1.Post) []Out {
 	typ, sub := postType(p)
 	ownerRef := userRef(p.OwnerPk, p.OwnerUsername, p.OwnerFullName, p.OwnerProfilePicUrl, p.OwnerIsVerified)
 	ownerRef.Id, ownerRef.NativeId = owner, pk(p.OwnerPk)
+	if p.OwnerErasedId != "" {
+		// An erased owner (D-098): their replacement id, nothing personal.
+		owner, ownerRef = p.OwnerErasedId, erasedRef(p.OwnerErasedId)
+	}
 	c := &contentv1.Post{Envelope: env, AccountId: owner, Type: typ, Subtype: sub, Url: PostURL(p), PublishedAt: exactTime(p.TakenAt),
 		Account: ownerRef}
 	if p.Status == igv1.PostStatus_POST_STATUS_UNAVAILABLE {
@@ -544,7 +556,11 @@ func post(p *igv1.Post) []Out {
 	}
 	var positions []any
 	for _, t := range p.Usertags {
-		c.Tagged = append(c.Tagged, userRef(t.UserPk, t.Username, t.FullName, t.ProfilePicUrl, t.IsVerified))
+		if t.ErasedId != "" {
+			c.Tagged = append(c.Tagged, erasedRef(t.ErasedId))
+		} else {
+			c.Tagged = append(c.Tagged, userRef(t.UserPk, t.Username, t.FullName, t.ProfilePicUrl, t.IsVerified))
+		}
 		pos := map[string]any{"user": t.Username}
 		if t.X != nil {
 			pos["x"] = *t.X
@@ -558,7 +574,12 @@ func post(p *igv1.Post) []Out {
 		positions = append(positions, pos)
 	}
 	for _, co := range p.Coauthors {
-		if co.UserPk != p.OwnerPk {
+		switch {
+		case co.ErasedId != "":
+			if co.ErasedId != p.OwnerErasedId {
+				c.Coauthors = append(c.Coauthors, erasedRef(co.ErasedId))
+			}
+		case co.UserPk != p.OwnerPk:
 			c.Coauthors = append(c.Coauthors, userRef(co.UserPk, co.Username, co.FullName, co.ProfilePicUrl, co.IsVerified))
 		}
 	}
@@ -649,6 +670,9 @@ func comment(c *igv1.Comment) []Out {
 	postID := ID("post", pk(c.MediaPk))
 	env := envelope(c.Obs, KindComment, "comment", native)
 	out := &contentv1.Comment{Envelope: env, PostId: postID, AccountId: ID("account", pk(c.OwnerPk))}
+	if c.OwnerErasedId != "" {
+		out.AccountId = c.OwnerErasedId // an erased post owner (D-098)
+	}
 	if c.ParentCommentPk != nil {
 		// Logged out, Instagram serves one level: parent and root are the
 		// same comment.
@@ -666,7 +690,11 @@ func comment(c *igv1.Comment) []Out {
 	out.Text = Text(c.Text)
 	out.PublishedAt = exactTime(c.CreatedAt)
 	out.Status = &contentv1.Status{Availability: contentv1.Availability_AVAILABILITY_VISIBLE}
-	if a := c.Author; a != nil {
+	if a := c.Author; a != nil && a.ErasedId != "" {
+		// An erased author (D-098): the text stays, under their
+		// replacement id, with nothing personal.
+		out.Author = &contentv1.Author{Account: erasedRef(a.ErasedId)}
+	} else if a != nil {
 		ref := userRef(a.UserPk, a.Username, a.FullName, a.ProfilePicUrl, nil)
 		if ref.Id == "" && ref.Handle == "" {
 			// Pseudonymized: no account is named.

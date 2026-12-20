@@ -345,7 +345,8 @@ func (s *Stack) StartMedia(t *testing.T) {
 
 // StartEraser runs the erasure loop, as igs-scheduler's leader does.
 func (s *Stack) StartEraser() {
-	e := &iggdpr.Eraser{DB: s.dbs["scheduler"], S3: s.S3, Producer: s.Producer, Suppression: s.Crawler.Suppression}
+	e := &iggdpr.Eraser{DB: s.dbs["scheduler"], S3: s.S3, Producer: s.Producer, Suppression: s.Crawler.Suppression,
+		HMACKey: []byte(s.Cfg.IG.Privacy.AuthorHMACKey), Mode: iggdpr.ModeApply}
 	s.start("eraser", func(ctx context.Context) error { return scheduler.Every(ctx, "erasure", 100*time.Millisecond, e.Tick) })
 }
 

@@ -534,7 +534,7 @@ func (d *Deps) avatars(cs []*igv1.Comment) []*igv1.Media {
 	}
 	for _, c := range cs {
 		a := c.GetAuthor()
-		if c.Redacted || a == nil || a.UserPk == 0 || a.ProfilePicUrl == "" {
+		if c.Redacted || a == nil || a.UserPk <= 0 || a.ErasedId != "" || a.ProfilePicUrl == "" {
 			continue
 		}
 		m := parse.ProfilePicMedia(a.UserPk, a.ProfilePicUrl)
