@@ -156,6 +156,19 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			})
 		}
 	}
+	if cfg.IG.Erasure.Intake {
+		// Erasure requests for Instagram accounts (D-098), carried out by
+		// the eraser: a new consumer each leadership term.
+		in := &iggdpr.Intake{DB: db, HMACKey: []byte(cfg.IG.Privacy.AuthorHMACKey)}
+		loops = append(loops, func(ctx context.Context) error {
+			c, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: iggdpr.LifecycleGroup,
+				Topics: []string{topics.LifecycleErasure}, MaxInflight: 1, DrainTimeout: 20 * time.Second}, in.Handle)
+			if err != nil {
+				return err
+			}
+			return c.Run(ctx)
+		})
+	}
 	if cfg.IG.AccountRequests.Enabled {
 		// The platform's account requests (REQ-019 item 4.3), applied by the
 		// leader alone, one at a time.

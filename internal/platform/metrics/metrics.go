@@ -167,6 +167,10 @@ var (
 	// AnalysisIn counts the records igs took from analysis's topics (D-027),
 	// by topic (keyword_variants, candidate_score) and result.
 	AnalysisIn = counterVec("analysis_in_total", "Records taken from analysis's topics, by topic (keyword_variants, candidate_score) and result.", "topic", "result")
+	// ErasureIn counts lifecycle.erasure.v1 records (D-098) by result:
+	// added (a new erasure request), known (taken before), other (another
+	// platform, or a person), invalid, undecodable.
+	ErasureIn = counterVec("erasure_in_total", "lifecycle.erasure.v1 records, by result (added, known, other, invalid, undecodable).", "result")
 	// DiscoveryCandidatesIn counts the candidates other collectors sent for
 	// Instagram (discovery.candidate.v1), by result: added, known, invalid,
 	// undecodable.

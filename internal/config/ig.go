@@ -478,6 +478,8 @@ type IGErasure struct {
 	// Mode: record (count what each erasure would change, change nothing)
 	// or apply.
 	Mode string `koanf:"mode"`
+	// Intake reads lifecycle.erasure.v1 (group igs-erasure) for platform ig.
+	Intake bool `koanf:"intake"`
 }
 
 // IGFBCandidates configures the hand-off of Facebook links to fbs's

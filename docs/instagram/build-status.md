@@ -474,4 +474,5 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - The affected posts and comments are republished as partial records with the replacement and a higher version, and tombstones go out for the account's key.
     - Later content of theirs is published under the same replacement, with nothing personal. Their profile and pictures are never stored again.
     - `ig.erasure.mode`: `record` by default (counts only) or `apply`. Replays are idempotent: the first replacement is kept.
-    - No longer published on `ig.erasure.v1`. Still to come: the `lifecycle.erasure.v1` reader, once contracts v1.8.0 is tagged.
+    - No longer published on `ig.erasure.v1`.
+    - Reads `lifecycle.erasure.v1` (contracts v1.8.0; group `igs-erasure`; switch `ig.erasure.intake`, on). Each request for an `ig` account becomes one erasure request with the record's replacement id; a replay adds nothing. Counted in `igs_erasure_in_total{result}`.
