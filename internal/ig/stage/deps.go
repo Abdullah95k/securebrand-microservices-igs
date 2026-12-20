@@ -50,6 +50,9 @@ type Deps struct {
 	Suppression *suppress.Suppression
 	// Discovery counts the accounts met in posts (M11); nil when off.
 	Discovery *discovery.Collector
+
+	// avatarsSent are the commenters' pictures this crawler sent (D-097).
+	avatarsSent avatarSet
 	// PageLoads counts page loads per exit and day fleet-wide, for
 	// ig.exit_page_loads_per_day; nil when the limit is off.
 	PageLoads PageLoadCounter

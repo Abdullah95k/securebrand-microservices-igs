@@ -745,7 +745,8 @@ func (s *Server) commentPage(post *Post, offset, size int, lsd string) map[strin
 	for _, c := range post.Comments[min(offset, end):end] {
 		edges = append(edges, map[string]any{"node": map[string]any{"pk": str(c.PK), "id": str(c.PK), "text": c.Text,
 			"created_at": c.CreatedAt.Unix(), "comment_like_count": c.Likes, "parent_comment_id": nil, "child_comment_count": c.Replies,
-			"user": map[string]any{"pk": str(c.UserPK), "id": str(c.UserPK), "username": c.Username, "is_verified": false}}})
+			"user": map[string]any{"pk": str(c.UserPK), "id": str(c.UserPK), "username": c.Username, "is_verified": false,
+				"profile_pic_url": s.cdn() + "/v/" + cdnFile("u"+str(c.UserPK)) + "_s150x150.jpg"}}})
 	}
 	pi := map[string]any{"has_next_page": end < len(post.Comments), "end_cursor": nil}
 	if end < len(post.Comments) {

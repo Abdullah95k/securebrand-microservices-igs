@@ -460,3 +460,10 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - They're matched and searched like variants at lower trust: they never replace a listed term, and an ambiguous one counts only with other evidence. An expired term stops; a tombstone disables it.
     - They become hashtag pages first due after the owner's terms, best score first, within the existing `pages.per_day`.
     - Every matched term (list, variant, discovered) now reports its contracts KeywordID in `Candidate.relevance.matched_keyword_ids`. Variants keep their own `keyword_id`; list and seed terms derive theirs.
+    - Merged in #151 (`267dc7c`).
+  - **The owner's D-097 (20 Dec): commenters' profile pictures.**
+    - Each comment author's picture is sent as media owned by their account (`content.media.v1`, role `PROFILE_PICTURE`), the same way as monitored accounts' pictures.
+    - Its media id follows the picture's file name, so it's downloaded once, and again only when it changes. A new signed URL for the same picture isn't a change.
+    - It's the size comments serve (about 150 px). Only on jobs that download media (`include_media`). Never for an erased author.
+    - Downloads go through the media downloader, straight to the CDN as for all media. No Instagram page or query is added.
+    - Switch `ig.privacy.commenter_avatars` (on). Counted in `igs_commenter_avatars_total{result}`.

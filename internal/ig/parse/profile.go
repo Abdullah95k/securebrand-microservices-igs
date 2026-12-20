@@ -129,15 +129,7 @@ func Profile(parts []gjson.Result) (ProfileResult, walk.Report) {
 	p.Pronouns = strings.Join(pronouns, "/")
 	if pic := walk.First(u, "hd_profile_pic_url_info.url", "profile_pic_url_hd", "profile_pic_url").String(); pic != "" {
 		p.ProfilePic = &commonv1.ImageRef{Url: pic}
-		// The picture's media id follows the picture itself (its file name),
-		// so a changed picture is a new medium, downloaded again; the slot
-		// (SourceMediaId) stays the account's.
-		slot := "profile:" + strconv.FormatInt(pk, 10)
-		res.Media = append(res.Media, &igv1.Media{
-			MediaId: MediaID(slot+picAsset(pic), "original"), SourceMediaId: slot,
-			Kind: commonv1.MediaKind_MEDIA_KIND_PROFILE_PIC, Variant: "original", OwnerType: "profile", UserPk: pk,
-			SourceUrl: pic, SourceExpiresAt: walk.URLExpiry(pic),
-		})
+		res.Media = append(res.Media, ProfilePicMedia(pk, pic))
 	} else {
 		rep.AddOptional("profile_pic_url")
 	}
@@ -183,4 +175,18 @@ func picAsset(raw string) string {
 		return ":" + b
 	}
 	return ""
+}
+
+// ProfilePicMedia is an account's profile picture as a medium. Its media id
+// follows the picture itself (its file name, without the signed query), so a
+// changed picture is a new medium, downloaded again, and the same picture
+// under a new signature isn't; the slot (SourceMediaId) stays the
+// account's. Monitored accounts' pictures and commenters' (D-097) alike.
+func ProfilePicMedia(pk int64, pic string) *igv1.Media {
+	slot := "profile:" + strconv.FormatInt(pk, 10)
+	return &igv1.Media{
+		MediaId: MediaID(slot+picAsset(pic), "original"), SourceMediaId: slot,
+		Kind: commonv1.MediaKind_MEDIA_KIND_PROFILE_PIC, Variant: "original", OwnerType: "profile", UserPk: pk,
+		SourceUrl: pic, SourceExpiresAt: walk.URLExpiry(pic),
+	}
 }

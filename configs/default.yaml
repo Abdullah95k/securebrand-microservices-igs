@@ -606,6 +606,10 @@ ig:
       max_comments: 100
   privacy:
     pii_mode: full               # full | pseudonymized
+    # Each commenter's profile picture as media owned by their account,
+    # downloaded once and again only when it changes, on jobs that collect
+    # media (owner's D-097). The size comments serve (about 150 px).
+    commenter_avatars: true
     author_hmac_key: "dev-only-change-me-ig"
   registry_sync:
     interval: 30m
