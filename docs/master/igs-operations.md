@@ -321,7 +321,7 @@ The users follow the platform's naming (`<service><role>`), since DigitalOcean a
 |---|---|
 | `igsapi` | `api_clients` ri, `comment_authors` r, `comments` r, `crawl_cursors` r, `discovery_candidates` riu, `discovery_keywords` riud, `erasure_requests` ri, `highlights` r, `jobs` riu, `media` r, `post_index` r, `post_metrics` r, `posts` r, `profile_registrations` rid, `profile_schedule` riud, `profile_snapshots` r, `profiles` r, `registry_sync_runs` r |
 | `igscrawler` | `client_params` r, `comments` r, `crawl_cursors` riu, `discovery_candidates` riu, `discovery_keywords` r, `discovery_sources` riu, `post_index` r, `posts` r, `profiles` r, `queries` r, `suppression` r |
-| `igsmedia` | `media` riu, `media_acks` riu |
+| `igsmedia` | `media` riu, `media_acks` riu, `suppression` r |
 | `igspersister` | `comment_authors` riu, `comment_edits` ri, `comment_metrics` ri, `comments` riu, `highlights` riu, `media` riu, `post_edits` ri, `post_index` ri, `post_metrics` ri, `post_owners` ri, `posts` riu, `profile_snapshots` ri, `profiles` riu, `suppression` r |
 | `igsregistrysync` | `client_params` r, `leases` riud, `posts` r, `profiles` r, `queries` riu, `registry_sync_runs` ri |
 

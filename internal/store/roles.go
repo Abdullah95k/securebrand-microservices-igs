@@ -152,6 +152,8 @@ var grants = map[string]map[string][]string{
 	"igsmedia": {
 		"media":      {"SELECT", "INSERT", "UPDATE"},
 		"media_acks": {"SELECT", "INSERT", "UPDATE"},
+		// An erased person's replacement id for their stand-in (D-098).
+		"suppression": {"SELECT"},
 	},
 	"igspersister": {
 		"comment_authors":   {"SELECT", "INSERT", "UPDATE"},
