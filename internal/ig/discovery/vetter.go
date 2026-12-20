@@ -248,7 +248,7 @@ func (v *Vetter) listPages(ctx context.Context) error {
 		// Every one-word term in Arabic or Latin script, variants included
 		// (D-027: search with the variants as with the keyword itself).
 		rows, err := v.DB.Query(ctx, `SELECT DISTINCT lower(term) FROM discovery_keywords
-			WHERE enabled AND NOT ambiguous AND language IN ('en', 'ar') AND term !~ '[[:space:]''-]'`)
+			WHERE enabled AND NOT ambiguous AND language IN ('en', 'ar') AND term !~ '[[:space:]''-]' AND source <> 'discovered'`)
 		if err != nil {
 			return err
 		}
@@ -290,8 +290,20 @@ func (v *Vetter) listPages(ctx context.Context) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	_, err := v.DB.Exec(ctx, `INSERT INTO discovery_pages (kind, key) SELECT * FROM unnest($1::text[], $2::text[])
-		ON CONFLICT DO NOTHING`, kinds, keys)
+	if _, err := v.DB.Exec(ctx, `INSERT INTO discovery_pages (kind, key) SELECT * FROM unnest($1::text[], $2::text[])
+		ON CONFLICT DO NOTHING`, kinds, keys); err != nil || !slices.Contains(p.Kinds, "hashtag") {
+		return err
+	}
+	// analysis's discovered terms (D-094), at lower trust: first due after
+	// the owner's, best score first (up to an hour later); expired ones
+	// aren't listed.
+	_, err := v.DB.Exec(ctx, `INSERT INTO discovery_pages (kind, key, due_at)
+		SELECT 'hashtag', lower(term), now() + interval '1 minute' + (1 - least(greatest(max(coalesce(score, 0)), 0), 1)) * interval '1 hour'
+		FROM discovery_keywords
+		WHERE source = 'discovered' AND enabled AND NOT ambiguous AND language IN ('en', 'ar') AND term !~ '[[:space:]''-]'
+			AND (expires_at IS NULL OR expires_at > now())
+		GROUP BY lower(term)
+		ON CONFLICT DO NOTHING`)
 	return err
 }
 

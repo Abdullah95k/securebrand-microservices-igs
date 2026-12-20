@@ -2,8 +2,10 @@ package keywords
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/testenv"
 )
@@ -84,5 +86,41 @@ func TestKeywordListAndVariants(t *testing.T) {
 	}
 	if got := enabledTerms(t, db); got["baghdadi/en"] != "" || got["baghdad/en"] == "" || got["mosul/en"] == "" {
 		t.Fatalf("after the keyword's removal: %v", got)
+	}
+}
+
+// D-094: a discovered term is matched like a variant, at lower trust (it
+// never replaces a listed term), reports its KeywordID, and stops when it
+// expires or is tombstoned; a listed term's KeywordID is derived.
+func TestDiscoveredKeywords(t *testing.T) {
+	db := testenv.PostgresIG(t)
+	ctx := context.Background()
+	if _, _, err := ImportList(ctx, db, strings.NewReader("mosul\ten\tmosul\n")); err != nil {
+		t.Fatal(err)
+	}
+	future, past := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
+	for _, d := range []Discovered{
+		{KeywordID: "brand1:en:brandword", Spelling: "brandword", Language: "en", Group: "brand1", Score: 0.9, ExpiresAt: &future},
+		{KeywordID: "brand1:en:oldword", Spelling: "oldword", Language: "en", Group: "brand1", Score: 0.5, ExpiresAt: &past},
+		{KeywordID: "brand2:en:mosul", Spelling: "mosul", Language: "en", Group: "brand2", Score: 0.7}, // listed: kept as listed
+	} {
+		if err := SetDiscovered(ctx, db, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, _, err := Load(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := m.KeywordIDs("brandword and oldword in mosul")
+	if !slices.Contains(ids, "brand1:en:brandword") || slices.Contains(ids, "brand1:en:oldword") || !slices.Contains(ids, "mosul:en:mosul") {
+		t.Fatalf("keyword ids %v", ids)
+	}
+	if err := DropDiscovered(ctx, db, "brand1:en:brandword"); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ = Load(ctx, db)
+	if ids := m.KeywordIDs("brandword"); len(ids) != 0 {
+		t.Fatalf("after the tombstone: %v", ids)
 	}
 }

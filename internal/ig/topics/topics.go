@@ -54,6 +54,8 @@ const (
 	// igs consumes (securebrand.analysis.v1, contracts v1.3.0; D-027).
 	AnalysisKeywordVariants = "analysis.keyword_variants.v1"
 	AnalysisCandidateScore  = "analysis.candidate_score.v1"
+	// analysis's discovered keywords (compacted, keyed by KeywordID; D-094).
+	AnalysisDiscoveredKeywords = "analysis.discovered_keywords.v1"
 )
 
 // Content lists the content topics igs publishes or reads (REQ-019
