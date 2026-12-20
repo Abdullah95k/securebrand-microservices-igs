@@ -58,6 +58,9 @@ type Out struct {
 	Topic string
 	Key   string
 	Msg   proto.Message
+	// Seen marks a partial account seen on a post or comment (seenAccount):
+	// the volume rule passes it once a day, or when what it says changes.
+	Seen bool
 }
 
 // ID is a contract ID: "ig:<entity kind>:<native id>".
@@ -238,6 +241,40 @@ func ProfileURL(username string) string {
 		return ""
 	}
 	return "https://www.instagram.com/" + username + "/"
+}
+
+// userRef is accountRef with what Instagram served about the account
+// alongside it: its name, picture and verified mark (D-027).
+func userRef(userPk int64, username, fullName, pic string, verified *bool) *contentv1.AccountRef {
+	r := accountRef(userPk, username)
+	r.DisplayName, r.PictureUrl, r.Verified = fullName, pic, verified
+	return r
+}
+
+// seenAccount is a partial content.account for an account igs saw on a post
+// or comment without reading its profile (D-027): its handle, name and
+// verified mark as served there, nothing blanked. An account known only by
+// handle (a mention) has no contract id and gets none.
+func seenAccount(o *commonv1.Observation, ref *contentv1.AccountRef) (Out, bool) {
+	if ref == nil || ref.NativeId == "" || ref.Handle == "" {
+		return Out{}, false
+	}
+	env := envelope(o, KindAccount, "account", ref.NativeId)
+	env.Partial = true
+	a := &contentv1.Account{Envelope: env, Handle: ref.Handle, DisplayName: ref.DisplayName, Url: ref.Url, Verified: ref.Verified,
+		Status: &contentv1.Status{Availability: contentv1.Availability_AVAILABILITY_VISIBLE}}
+	seal(env, a)
+	return Out{Topic: topics.ContentAccount, Key: env.Id, Msg: a, Seen: true}, true
+}
+
+// seen adds a seenAccount for each ref.
+func seen(out []Out, o *commonv1.Observation, refs ...*contentv1.AccountRef) []Out {
+	for _, r := range refs {
+		if s, ok := seenAccount(o, r); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // accountRef is a reference to an Instagram account.
@@ -478,8 +515,10 @@ func post(p *igv1.Post) []Out {
 	env := envelope(p.Obs, KindPost, "post", native)
 	owner := ID("account", pk(p.OwnerPk))
 	typ, sub := postType(p)
+	ownerRef := userRef(p.OwnerPk, p.OwnerUsername, p.OwnerFullName, p.OwnerProfilePicUrl, p.OwnerIsVerified)
+	ownerRef.Id, ownerRef.NativeId = owner, pk(p.OwnerPk)
 	c := &contentv1.Post{Envelope: env, AccountId: owner, Type: typ, Subtype: sub, Url: PostURL(p), PublishedAt: exactTime(p.TakenAt),
-		Account: &contentv1.AccountRef{Id: owner, NativeId: pk(p.OwnerPk)}}
+		Account: ownerRef}
 	if p.Status == igv1.PostStatus_POST_STATUS_UNAVAILABLE {
 		// A re-read that found the post gone (unavailable: logged out can't
 		// tell deleted from private), or a walled page (E10): what the grid
@@ -505,7 +544,7 @@ func post(p *igv1.Post) []Out {
 	}
 	var positions []any
 	for _, t := range p.Usertags {
-		c.Tagged = append(c.Tagged, accountRef(t.UserPk, t.Username))
+		c.Tagged = append(c.Tagged, userRef(t.UserPk, t.Username, t.FullName, t.ProfilePicUrl, t.IsVerified))
 		pos := map[string]any{"user": t.Username}
 		if t.X != nil {
 			pos["x"] = *t.X
@@ -520,7 +559,7 @@ func post(p *igv1.Post) []Out {
 	}
 	for _, co := range p.Coauthors {
 		if co.UserPk != p.OwnerPk {
-			c.Coauthors = append(c.Coauthors, accountRef(co.UserPk, co.Username))
+			c.Coauthors = append(c.Coauthors, userRef(co.UserPk, co.Username, co.FullName, co.ProfilePicUrl, co.IsVerified))
 		}
 	}
 	if l := p.Location; l != nil {
@@ -571,7 +610,9 @@ func post(p *igv1.Post) []Out {
 		"ig.media_type": float64(p.MediaType), "ig.usertag_positions": positions,
 		"ig.discovered_via": discoveredVia(p.DiscoveredVia)})
 	seal(env, c)
-	return append([]Out{{Topic: topics.ContentPost, Key: env.Id, Msg: c}}, audio(p.Obs, p.Music)...)
+	out := append([]Out{{Topic: topics.ContentPost, Key: env.Id, Msg: c}}, audio(p.Obs, p.Music)...)
+	refs := append([]*contentv1.AccountRef{c.Account}, c.Tagged...)
+	return seen(out, p.Obs, append(refs, c.Coauthors...)...)
 }
 
 func discoveredVia(d igv1.DiscoveredVia) string {
@@ -625,8 +666,7 @@ func comment(c *igv1.Comment) []Out {
 	out.PublishedAt = exactTime(c.CreatedAt)
 	out.Status = &contentv1.Status{Availability: contentv1.Availability_AVAILABILITY_VISIBLE}
 	if a := c.Author; a != nil {
-		ref := accountRef(a.UserPk, a.Username)
-		ref.PictureUrl = a.ProfilePicUrl
+		ref := userRef(a.UserPk, a.Username, a.FullName, a.ProfilePicUrl, nil)
 		if ref.Id == "" && ref.Handle == "" {
 			// Pseudonymized: no account is named.
 			out.Author = &contentv1.Author{Hidden: true}
@@ -638,6 +678,9 @@ func comment(c *igv1.Comment) []Out {
 	out.Flags = &contentv1.CommentFlags{ByPostOwner: proto.Bool(c.IsOp)}
 	seal(env, out)
 	res := []Out{{Topic: topics.ContentComment, Key: postID, Msg: out}}
+	if a := out.GetAuthor(); a != nil {
+		res = seen(res, c.Obs, a.GetAccount())
+	}
 	if c.LikeCount != nil || c.ChildCommentCount != nil {
 		menv := envelope(c.Obs, KindMetrics, "comment", native)
 		mc := &contentv1.Metrics{Envelope: menv, TargetKind: "comment", ParentId: postID,

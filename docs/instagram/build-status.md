@@ -437,4 +437,8 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - Now each leadership term makes its own consumer, and a second run returns an error instead of panicking.
   - **Coverage plan:** for the owner's D-054 (every Iraqi account, and every one Iraqi audiences engage with), the scope, cost per account and three tiers are in [`igs-coverage-plan.md`](../master/igs-coverage-plan.md). It finds that one IP safely carries about 50 to 100 accounts at today's intervals.
   - **Still open:** the read-only check for highlight items as story posts.
-
+  - **The owner's D-027 (20 Dec), "show the names and all information of all accounts":** igs already ran with real identities (`privacy.pii_mode: full`). PR 1 of 4 closes the gaps:
+    - Post owners, tagged accounts and co-authors now carry their handle, display name, profile URL, picture URL and verified mark whenever Instagram serves them. Comment authors gain their display name.
+    - Every account seen as a post owner, tagged account, co-author or comment author gets a partial `content.account` (handle, name, URL, verified), with no extra requests. The volume rule passes each once a day, or again when one of those changes.
+    - An erased account is left out of a post's tags and co-authors, so nothing more about it is published. Erasure of comments is unchanged.
+    - Next: cross-platform hand-offs (2), the account score and the lowest tier for low-relevance accounts (3), keyword-variant hashtags and the search and Explore probes (4).

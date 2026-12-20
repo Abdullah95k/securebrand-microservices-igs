@@ -45,12 +45,20 @@ message UserTag {
   optional double y = 4;
   // The carousel child it is on; 0 for the post itself.
   int64 child_media_pk = 5;
+  // The tagged account as Instagram serves it (D-027), when it does.
+  string full_name = 6;
+  string profile_pic_url = 7;
+  optional bool is_verified = 8;
 }
 
 // Coauthor is a collab post's other owner.
 message Coauthor {
   int64 user_pk = 1;
   string username = 2;
+  // As Instagram serves it (D-027), when it does.
+  string full_name = 3;
+  string profile_pic_url = 4;
+  optional bool is_verified = 5;
 }
 
 message Music {
@@ -120,6 +128,11 @@ message Post {
   // logged-out readers; the post may still exist) or "not_found" (gone:
   // deleted, archived or made private). Empty when VISIBLE.
   string status_reason = 34;
+  // The owner as the post's own data names it (D-027), when it does.
+  string owner_username = 35;
+  string owner_full_name = 36;
+  string owner_profile_pic_url = 37;
+  optional bool owner_is_verified = 38;
 }
 
 // PostMetrics is published on ig.post_metrics.v1 when a post's counts
