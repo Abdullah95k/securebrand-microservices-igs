@@ -213,6 +213,9 @@ type IGDiscovery struct {
 	// Sources are how candidates are met: tags, coauthors, mentions,
 	// commenters (commenters only with privacy.pii_mode full).
 	Sources []string `koanf:"sources"`
+	// CandidateIntake takes the Instagram accounts other collectors find
+	// (discovery.candidate.v1, target ig) as candidates (D-027).
+	CandidateIntake bool `koanf:"candidate_intake"`
 	// Threshold is the score at which a public candidate is registered.
 	Threshold float64 `koanf:"threshold"`
 	// MinPriority: a candidate is vetted once its weighted sightings reach

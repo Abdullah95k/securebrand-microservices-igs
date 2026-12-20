@@ -611,6 +611,7 @@ func post(p *igv1.Post) []Out {
 		"ig.discovered_via": discoveredVia(p.DiscoveredVia)})
 	seal(env, c)
 	out := append([]Out{{Topic: topics.ContentPost, Key: env.Id, Msg: c}}, audio(p.Obs, p.Music)...)
+	out = append(out, captionCandidates(p)...)
 	refs := append([]*contentv1.AccountRef{c.Account}, c.Tagged...)
 	return seen(out, p.Obs, append(refs, c.Coauthors...)...)
 }
