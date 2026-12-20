@@ -161,6 +161,10 @@ var (
 	// public_waiting, checked_recently, ignored, other) or unavailable (503
 	// or 429), refused (401 or 403), invalid (another 4xx) or failed.
 	FBCandidates = counterVec("fb_candidates_total", "Facebook links sent to the Facebook collector's candidate API, by result (fbs's answer, or unavailable, refused, invalid, failed).", "result")
+	// DiscoveryCandidatesIn counts the candidates other collectors sent for
+	// Instagram (discovery.candidate.v1), by result: added, known, invalid,
+	// undecodable.
+	DiscoveryCandidatesIn = counterVec("discovery_candidates_in_total", "Candidates for Instagram received from other collectors, by result (added, known, invalid, undecodable).", "result")
 	// DiscoveryRechecks counts re-vets started for candidates kept as
 	// small (under ig.discovery.min_followers).
 	DiscoveryRechecks = counter("discovery_rechecks_total", "Re-vets started for discovery candidates kept for having too few followers (small).")

@@ -119,6 +119,19 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 		}, func(ctx context.Context) error {
 			return keywords.Watch(ctx, db, discovery.KeywordsRefresh, discovery.UseKeywords)
 		})
+		if cfg.IG.Discovery.CandidateIntake {
+			// Candidates for Instagram from the other collectors (D-027):
+			// a new consumer each leadership term, as a consumer runs once.
+			in := &discovery.CandidateIntake{DB: db, Cfg: cfg.IG.Discovery}
+			loops = append(loops, func(ctx context.Context) error {
+				c, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: discovery.CandidateGroup,
+					Topics: []string{topics.DiscoveryCandidate}, MaxInflight: 4, DrainTimeout: 20 * time.Second}, in.Handle)
+				if err != nil {
+					return err
+				}
+				return c.Run(ctx)
+			})
+		}
 	}
 	if cfg.IG.AccountRequests.Enabled {
 		// The platform's account requests (REQ-019 item 4.3), applied by the

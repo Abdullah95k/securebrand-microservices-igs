@@ -529,6 +529,9 @@ ig:
   discovery:
     enabled: false
     sources: [tags, coauthors, mentions, commenters]
+    # The Instagram accounts other collectors find (discovery.candidate.v1
+    # aimed at ig) become candidates too, origin their platform (D-027).
+    candidate_intake: true
     threshold: 4
     min_priority: 2
     vet_in_flight: 50
