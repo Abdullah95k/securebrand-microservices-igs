@@ -54,6 +54,10 @@ spec:
             - name: IGS_IG__BROWSER__REMOTE
               value: "http://127.0.0.1:{{ $root.Values.browserContainer.port }}"
             {{- end }}
+            {{- if and (eq $name "scheduler") $root.Values.keywordList.secretName }}
+            - name: IGS_IG__DISCOVERY__KEYWORD_FILE
+              value: /etc/igs-keywords/keywords.tsv
+            {{- end }}
             {{- if and (eq $name "scheduler") $root.Values.fbCandidates.secretName }}
             # The Facebook collector's key (D-065), for the scheduler alone.
             - name: IGS_IG__FB_CANDIDATES__KEY
@@ -79,6 +83,12 @@ spec:
           resources: {{- toYaml $c.resources | nindent 12 }}
           securityContext: {{- toYaml $root.Values.securityContext | nindent 12 }}
           volumeMounts: {{- include "igs.volumeMounts" $pod | nindent 12 }}
+            {{- if and (eq $name "scheduler") $root.Values.keywordList.secretName }}
+            # The owner's keyword list (D-027), for the scheduler alone.
+            - name: keyword-list
+              mountPath: /etc/igs-keywords
+              readOnly: true
+            {{- end }}
         {{- if $sidecar }}
         - name: chromium
           image: "{{ $root.Values.image.repository }}:{{ $root.Values.image.browserTag }}"
@@ -106,6 +116,14 @@ spec:
               mountPath: /tmp
         {{- end }}
       volumes: {{- include "igs.volumes" $pod | nindent 8 }}
+        {{- if and (eq $name "scheduler") $root.Values.keywordList.secretName }}
+        - name: keyword-list
+          secret:
+            secretName: {{ $root.Values.keywordList.secretName }}
+            items:
+              - key: {{ required "keywordList.key" $root.Values.keywordList.key }}
+                path: keywords.tsv
+        {{- end }}
         {{- if $sidecar }}
         - name: chromium-tmp
           emptyDir: {}

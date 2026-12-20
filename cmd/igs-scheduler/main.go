@@ -119,6 +119,28 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 		}, func(ctx context.Context) error {
 			return keywords.Watch(ctx, db, discovery.KeywordsRefresh, discovery.UseKeywords)
 		})
+		if f := cfg.IG.Discovery.KeywordFile; f != "" {
+			loops = append(loops, func(ctx context.Context) error { return keywords.WatchFile(ctx, db, f, time.Minute) })
+		}
+		if cfg.IG.Discovery.AnalysisIntake {
+			// analysis's compacted topics (D-027), a new consumer each term.
+			for _, c := range []struct {
+				group, topic string
+				h            kafka.Handler
+			}{
+				{discovery.VariantsGroup, topics.AnalysisKeywordVariants, (&discovery.VariantsIntake{DB: db}).Handle},
+				{discovery.ScoresGroup, topics.AnalysisCandidateScore, (&discovery.ScoresIntake{DB: db}).Handle},
+			} {
+				loops = append(loops, func(ctx context.Context) error {
+					cons, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: c.group, Topics: []string{c.topic},
+						MaxInflight: 1, DrainTimeout: 20 * time.Second}, c.h)
+					if err != nil {
+						return err
+					}
+					return cons.Run(ctx)
+				})
+			}
+		}
 		if cfg.IG.Discovery.CandidateIntake {
 			// Candidates for Instagram from the other collectors (D-027):
 			// a new consumer each leadership term, as a consumer runs once.

@@ -541,6 +541,12 @@ ig:
     # schedule is on time, with no backfill until it reaches the threshold
     # (owner's D-027).
     low_tier: true
+    # The owner's keyword list, "term<TAB>language" per line; the chart sets
+    # it when keywordList.secretName is set (D-027).
+    keyword_file: ""
+    # analysis's keyword variants (matched and searched as the keyword
+    # itself is) and candidate scores (the vets' order) (D-027).
+    analysis_intake: true
     threshold: 4
     min_priority: 2
     vet_in_flight: 50

@@ -14,6 +14,9 @@ import (
 type Term struct {
 	Normalized string
 	Group      string
+	// Ambiguous: it names its group only when another term matches the
+	// same text too (an ambiguous variant, contracts v1.4.0).
+	Ambiguous bool
 }
 
 // Matcher finds which groups (iraq, kurdistan_region, a governorate) a
@@ -76,7 +79,15 @@ func (m *Matcher) Groups(text string) map[string]bool {
 	}
 	w := words(Normalize(text))
 	for _, t := range m.terms {
-		if !out[t.Group] && t.in(w) {
+		if !t.Ambiguous && !out[t.Group] && t.in(w) {
+			out[t.Group] = true
+		}
+	}
+	if len(out) == 0 {
+		return out // an ambiguous term alone is no evidence
+	}
+	for _, t := range m.terms {
+		if t.Ambiguous && !out[t.Group] && t.in(w) {
 			out[t.Group] = true
 		}
 	}
