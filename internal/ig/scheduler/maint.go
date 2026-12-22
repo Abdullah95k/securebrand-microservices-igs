@@ -14,9 +14,12 @@ import (
 
 	coveragev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/coverage/v1"
 
+	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/jobs"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/store"
 )
 
@@ -74,10 +77,6 @@ type Reaper struct {
 	After    time.Duration
 }
 
-// reapPublishTimeout bounds the wait for a reaped job's events: the
-// producer itself retries for as long as the broker is away.
-const reapPublishTimeout = 30 * time.Second
-
 // Tick reaps stalled jobs.
 func (r *Reaper) Tick(ctx context.Context) error {
 	rows, err := r.DB.Query(ctx, `SELECT job_id FROM jobs WHERE status IN ('running','cancelling')
@@ -127,33 +126,31 @@ func (r *Reaper) end(ctx context.Context, id uuid.UUID, final, reason string, st
 	eb, _ := json.Marshal(map[string]any{"message": reason, "pending_tasks": st.Pending})
 	cb, _ := json.Marshal(st.Counters)
 	now := time.Now().UTC()
+	end := jobEnd{id: id.String(), status: final, finished: now, counters: st.Counters, comp: comp,
+		stalled: &coveragev1.Reason{Class: "stalled", Count: max(st.Pending, 1), Detail: reason}}
+	var lane int16
 	ended := false
 	err = pgx.BeginFunc(ctx, r.DB, func(tx pgx.Tx) error {
-		var kind, ref string
-		var userPK *int64
-		var created time.Time
 		err := tx.QueryRow(ctx, `UPDATE jobs SET status = $2, error = $3, counters = $4, finished_at = $5
-			WHERE job_id = $1 AND status IN ('running','cancelling') RETURNING kind, profile_ref, user_pk, created_at`,
-			id, final, eb, cb, now).Scan(&kind, &ref, &userPK, &created)
+			WHERE job_id = $1 AND status IN ('running','cancelling') RETURNING kind, lane, profile_ref, user_pk, created_at`,
+			id, final, eb, cb, now).Scan(&end.kind, &lane, &end.ref, &end.userPK, &end.created)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // ended meanwhile, by the finalizer or a cancellation
 		}
 		if err != nil {
 			return err
 		}
-		if userPK == nil {
-			userPK = profilePK(ctx, tx, ref)
+		if end.userPK == nil {
+			end.userPK = profilePK(ctx, tx, end.ref)
 		}
-		pctx, cancel := context.WithTimeout(ctx, reapPublishTimeout)
-		defer cancel()
 		ended = true
-		return publishEnd(pctx, r.Producer, id.String(), kind, final, ref, userPK, created, now, st.Counters, comp,
-			&coveragev1.Reason{Class: "stalled", Count: max(st.Pending, 1), Detail: reason})
+		return send(ctx, sendTimeout, func(ctx context.Context) error { return publishEnd(ctx, r.Producer, end) })
 	})
 	if err != nil {
 		return err
 	}
 	if ended {
+		metrics.Jobs.WithLabelValues(final, topics.LaneName(igstaskv1.Lane(lane))).Inc()
 		slog.Warn("igs reaper: job ended", "job", id, "status", final, "reason", reason)
 	}
 	return nil

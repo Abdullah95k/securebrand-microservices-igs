@@ -631,7 +631,8 @@ The replay puts the records back on their entity topics unchanged. It commits as
 
 - **No leader (`IgsIgSchedulerNoLeader`):** nothing plans runs, finalizes jobs or runs AIMD. Check the scheduler pods and their Postgres connection. Then look at the lease: `SELECT * FROM ig.leases WHERE name = 'igs-scheduler'`. A row whose `until` has passed means no scheduler could renew it.
 - **Jobs failing (`IgsIgJobsFailing`):** look at the failed jobs' error (`GET /v1/jobs/{id}`) and at the request classes of their queries.
-- **Jobs ended by the reaper:** a job with no progress for `scheduler.reaper_after` (30 min) ends `partial` ("stalled with pending tasks"), or `failed` when its state in Valkey is gone ("job state lost"). It's published on `ig.job.v1` (`errors`) and `collection.coverage.v1` (reason class `stalled`, counting the tasks left). If Kafka doesn't take the events, the job stays open and is ended on a later tick: look for `loop failed` with `loop=reaper` in the scheduler's log.
+- **Jobs ended by the reaper:** a job with no progress for `scheduler.reaper_after` (30 min) ends `partial` ("stalled with pending tasks"), or `failed` when its state in Valkey is gone ("job state lost"). It's published on `ig.job.v1` (`errors`) and `collection.coverage.v1` (reason class `stalled`, counting the tasks left), and counted in `igs_jobs_total`.
+- **Jobs that stay `running` while Kafka is away:** the finalizer and the reaper end a job only once its events are sent (5 seconds at most per try), so no finished job goes missing from `collection.coverage.v1`. They end by themselves once Kafka answers; an event sent twice has the same `event_id`. In the scheduler's log, look for `events not sent`.
 - **DLQ growing (`IgsIgDLQGrowing`):** tasks dead-lettered after their retries, for example a wall on every attempt, or a private profile. Fix the cause, then:
 
 ```bash
