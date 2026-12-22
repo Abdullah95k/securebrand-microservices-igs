@@ -631,6 +631,7 @@ The replay puts the records back on their entity topics unchanged. It commits as
 
 - **No leader (`IgsIgSchedulerNoLeader`):** nothing plans runs, finalizes jobs or runs AIMD. Check the scheduler pods and their Postgres connection. Then look at the lease: `SELECT * FROM ig.leases WHERE name = 'igs-scheduler'`. A row whose `until` has passed means no scheduler could renew it.
 - **Jobs failing (`IgsIgJobsFailing`):** look at the failed jobs' error (`GET /v1/jobs/{id}`) and at the request classes of their queries.
+- **Jobs ended by the reaper:** a job with no progress for `scheduler.reaper_after` (30 min) ends `partial` ("stalled with pending tasks"), or `failed` when its state in Valkey is gone ("job state lost"). It's published on `ig.job.v1` (`errors`) and `collection.coverage.v1` (reason class `stalled`, counting the tasks left). If Kafka doesn't take the events, the job stays open and is ended on a later tick: look for `loop failed` with `loop=reaper` in the scheduler's log.
 - **DLQ growing (`IgsIgDLQGrowing`):** tasks dead-lettered after their retries, for example a wall on every attempt, or a private profile. Fix the cause, then:
 
 ```bash
