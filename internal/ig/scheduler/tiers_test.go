@@ -6,8 +6,13 @@ import (
 	"testing"
 	"time"
 
+	dto "github.com/prometheus/client_model/go"
+
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/jobs"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/dispatch"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/testenv"
 )
 
@@ -270,5 +275,109 @@ func TestHotCommentRefreshes(t *testing.T) {
 				t.Errorf("a post of %vh refreshed %vh ago: due %v on a hot profile %v, want %v", c.age, c.since, got, hot, want)
 			}
 		}
+	}
+}
+
+// Clients' accounts are checked hourly (D-088), also after failed runs:
+// only the others wait longer after each. An account that is resting
+// (paused_until) isn't started, hot or not.
+func TestHotAccountsKeepTheirIntervalAfterFailures(t *testing.T) {
+	brokers := testenv.Kafka(t)
+	db := testenv.PostgresIG(t)
+	ctx := context.Background()
+	p, err := kafka.NewProducer(kafka.ClientConfig{Brokers: brokers, ClientID: "planner-test", TopicPrefix: testenv.TopicPrefix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO profile_schedule (profile_ref, tier, interval_seconds, next_run_at, consecutive_failures, paused_until) VALUES
+		('u:hot', 'hot', 2700, now(), 8, NULL), ('u:warm', 'warm', 3600, now(), 3, NULL),
+		('u:resting', 'hot', 2700, now(), 8, now() + interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	pl := &Planner{DB: db, Cfg: cfg, Dispatch: &dispatch.Dispatcher{DB: db, Jobs: jobs.New(testenv.Redis(t)), Producer: p}}
+	if err := pl.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]float64{"u:hot": 2700, "u:warm": 8 * 3600, "u:resting": 0} {
+		var wait float64
+		var started bool
+		if err := db.QueryRow(ctx, `SELECT extract(epoch FROM next_run_at - now()), last_job_id IS NOT NULL FROM profile_schedule
+			WHERE profile_ref = $1`, ref).Scan(&wait, &started); err != nil {
+			t.Fatal(err)
+		}
+		j := cfg.IG.Schedule.Jitter
+		if wait < want*(1-j)-60 || wait > want*(1+j) || started != (want > 0) {
+			t.Errorf("%s: started %v, next run in %.0fs, want about %.0fs", ref, started, wait, want)
+		}
+	}
+}
+
+// A hot account is late when its check is over an hour overdue, counted from
+// its last check that got an answer.
+func TestHotAccountsLate(t *testing.T) {
+	db := testenv.PostgresIG(t)
+	ctx := context.Background()
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := func() float64 {
+		t.Helper()
+		if err := (&Tierer{DB: db, Cfg: cfg}).Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var m dto.Metric
+		if err := metrics.HotProfilesLate.Write(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m.GetGauge().GetValue()
+	}
+	before := 0.0
+	for _, c := range []struct {
+		name     string
+		hotSince int    // minutes ago
+		checked  int    // minutes ago its last run ended (0: none)
+		status   string // of that run
+		counters string
+		set      string // on the schedule entry
+		late     bool
+	}{
+		{"checked", 9999, 100, "completed", `{}`, "", false},
+		{"overdue", 9999, 110, "completed", `{}`, "", true},
+		{"partly read", 9999, 30, "partial", `{}`, "", false},
+		{"failing", 9999, 10, "failed", `{"tasks_failed": 1}`, "", true},
+		{"gone", 9999, 10, "failed", `{"profiles_unavailable": 1}`, "", false},
+		{"never checked", 9999, 0, "", "", "", true},
+		{"just made hot", 5, 600, "completed", `{}`, "", false},
+		{"disabled", 9999, 600, "completed", `{}`, "enabled = false", false},
+		{"resting", 9999, 600, "completed", `{}`, "paused_until = now() + interval '1 hour'", false},
+		{"not hot", 9999, 600, "completed", `{}`, "tier = 'warm'", false},
+	} {
+		if _, err := db.Exec(ctx, `INSERT INTO profile_schedule (profile_ref, tier, interval_seconds, next_run_at, tier_changed_at, created_at)
+			VALUES ($1, 'hot', 2700, now(), now() - make_interval(mins => $2), now() - interval '30 days')`, c.name, c.hotSince); err != nil {
+			t.Fatal(err)
+		}
+		if c.checked > 0 {
+			if _, err := db.Exec(ctx, `INSERT INTO jobs (job_id, kind, lane, mode, profile_ref, params, status, counters, created_at, finished_at)
+				VALUES (gen_random_uuid(), 'scheduled', 2, 'incremental', $1, '{}', $2, $3, now() - make_interval(mins => $4 + 2), now() - make_interval(mins => $4))`,
+				c.name, c.status, c.counters, c.checked); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.set != "" {
+			if _, err := db.Exec(ctx, `UPDATE profile_schedule SET `+c.set+` WHERE profile_ref = $1`, c.name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := late()
+		if (now == before+1) != c.late || now < before {
+			t.Errorf("%s: %v late, %v before; want it late %v", c.name, now, before, c.late)
+		}
+		before = now
 	}
 }

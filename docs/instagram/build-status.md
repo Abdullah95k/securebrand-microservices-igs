@@ -487,3 +487,5 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - **Fixed: missed comments on reels.** The reels tab updates a reel's comment count on every visit, so the next refresh thought the new comments were already read. igs now compares with the count at the last read. Comments missed before come in when the reel's count next changes, or at its 30-day re-read.
     - **Fixed: a request for an ID igs never read**, without a username, was retried for ever and held every request behind it. It is now counted and dropped.
     - The request log no longer names accounts, not even by a hash.
+    - Merged in #157 (`0aa241e`).
+  - **The hourly promise after an outage (22 Dec, agreed with the platform).** A hot account's failed runs no longer make it wait longer: it is tried again at its next check, 45 minutes later. Resting exits and login-wall rests are unchanged. `IgsIgHotAccountsLate` warns when over 10% of the hot accounts are over an hour overdue.
