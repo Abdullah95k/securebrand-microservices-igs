@@ -144,6 +144,9 @@ type IGSchedule struct {
 	PostRefreshWindow time.Duration `koanf:"post_refresh_window"`
 	// PostRefreshPerRun caps the refreshes riding on one scheduled run.
 	PostRefreshPerRun int `koanf:"post_refresh_per_run"`
+	// HotComments is how often hot profiles' posts are refreshed instead
+	// (D-088), by the post's age.
+	HotComments IGHotComments `koanf:"hot_comments"`
 	// PostRecheckAfter: each post is read once more in full (its page and
 	// every comment) when it is this old, to catch a deleted post and
 	// deleted comments (REQ-008 fix 14). A post is due for a week after
@@ -166,13 +169,26 @@ type IGSchedule struct {
 	Tiers IGTiers `koanf:"tiers"`
 }
 
+// IGHotComments: a hot profile's post is refreshed at every check while
+// younger than EveryCheckFor, every ThenEvery until ThenFor, then once a day
+// until PostRefreshWindow. Its comments are read only when their count
+// changed. EveryCheckFor 0: hot profiles' posts refresh like the others'.
+type IGHotComments struct {
+	EveryCheckFor time.Duration `koanf:"every_check_for"`
+	ThenFor       time.Duration `koanf:"then_for"`
+	ThenEvery     time.Duration `koanf:"then_every"`
+}
+
 // IGTiers are the schedule's tiers (architecture §8): hot (client brands,
 // their competitors, trending accounts: pinned by the API, igsctl or a
 // client watchlist), warm (active accounts) and long tail (the rest).
 // Profiles that are not pinned are placed by their posting rate.
 type IGTiers struct {
-	Hot  time.Duration `koanf:"hot"`
-	Warm time.Duration `koanf:"warm"`
+	Hot time.Duration `koanf:"hot"`
+	// HotMax caps the profiles on the hot tier, paused ones included: one
+	// more is refused (dispatch.ErrHotFull). 0: no cap.
+	HotMax int           `koanf:"hot_max"`
+	Warm   time.Duration `koanf:"warm"`
 	// LongTail defaults to ig.schedule.interval.
 	LongTail time.Duration `koanf:"long_tail"`
 	// Quiet is the interval of adaptive profiles posting fewer than
@@ -439,6 +455,12 @@ func (c *Config) validateIG() []error {
 	}
 	if g.Schedule.PostRefreshWindow < 0 || g.Schedule.PostRefreshPerRun < 0 {
 		errs = append(errs, errors.New("ig.schedule.post_refresh_window and post_refresh_per_run must not be negative"))
+	}
+	if h := g.Schedule.HotComments; h.EveryCheckFor < 0 || (h.EveryCheckFor > 0 && (h.ThenFor < h.EveryCheckFor || h.ThenEvery <= 0)) {
+		errs = append(errs, errors.New("ig.schedule.hot_comments: every_check_for must not be negative, and with it then_for >= every_check_for and then_every > 0"))
+	}
+	if g.Schedule.Tiers.HotMax < 0 {
+		errs = append(errs, errors.New("ig.schedule.tiers.hot_max must not be negative"))
 	}
 	if g.Schedule.ReelsWindow < 0 || (g.Schedule.ReelsWindow > 0 && g.Schedule.ReelsFullEvery <= 0) {
 		errs = append(errs, errors.New("ig.schedule.reels_window must not be negative, and with a window reels_full_every must be > 0"))

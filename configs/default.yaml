@@ -484,6 +484,14 @@ ig:
     jitter: 0.1
     post_refresh_window: 168h    # posts of the last 7 days: comments and counts refreshed
     post_refresh_per_run: 30
+    # Hot profiles' posts instead (clients' accounts, D-088): checked at
+    # every run while younger than every_check_for, then every then_every
+    # until then_for, then daily. Each check is one post page; the comments
+    # are read only when their count changed.
+    hot_comments:
+      every_check_for: 48h
+      then_for: 72h
+      then_every: 3h
     # Each post is read once more in full at 30 days (its page and every
     # comment), to catch a deleted post and deleted comments; at most
     # post_recheck_per_run a scheduled run. 0: never.
@@ -503,6 +511,9 @@ ig:
     # hot profiles, 90 to 180 warm ones or 270 to 540 long-tail ones.
     tiers:
       hot: 10m
+      # At most this many profiles on the hot tier, paused ones included; one
+      # more is refused. IgsIgHotTierNearCap warns at 90%. 0: no cap.
+      hot_max: 300
       warm: 1h
       long_tail: 3h
       # Adaptive profiles posting fewer than quiet_posts_per_week over

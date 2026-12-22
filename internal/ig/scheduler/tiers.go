@@ -81,7 +81,16 @@ func (t *Tierer) Tick(ctx context.Context) error {
 	for _, tier := range []string{dispatch.TierHot, dispatch.TierWarm, dispatch.TierLongTail, dispatch.TierQuiet, dispatch.TierLow, dispatch.TierCustom} {
 		metrics.ProfilesByTier.WithLabelValues(tier).Set(counts[tier])
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var hot int
+	if err := t.DB.QueryRow(ctx, `SELECT count(*) FROM profile_schedule WHERE tier = 'hot'`).Scan(&hot); err != nil {
+		return err
+	}
+	metrics.HotProfiles.Set(float64(hot))
+	metrics.HotProfilesMax.Set(float64(tc.HotMax))
+	return nil
 }
 
 // score keeps each enabled profile's account score (owner's D-027): reach

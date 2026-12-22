@@ -691,7 +691,7 @@ The planner runs each scheduled profile at its tier's interval, and its profile 
 
 | Tier | Interval | Who |
 |---|---|---|
-| hot | 10 min | Pinned: client brands, their competitors, trending accounts |
+| hot | 10 min; production 45 min (D-088) | Pinned: the accounts clients own or watch. At most `hot_max` (300) |
 | warm | 1 h | Not pinned and posting 2 or more times a day over 14 days |
 | long_tail | 3 h | Not pinned, everyone else; the default |
 | quiet | 24 h | Not pinned and posting fewer than `quiet_posts_per_week` over 14 days (production: 1, the owner's D-055); 0 turns the tier off |
@@ -705,7 +705,14 @@ The planner runs each scheduled profile at its tier's interval, and its profile 
   ```
 
   The API does the same per profile (`PATCH /v1/profiles/{profile}` with `{"schedule":{"tier":"hot"}}`) or in bulk (`POST /v1/profiles/bulk` with `"schedule":{"tier":"hot"}`).
-- **Cost:** each run is 5 to 10 requests, and one exit sends 900 an hour. So one exit carries 15 to 30 hot profiles, 90 to 180 warm ones, or 270 to 540 long-tail ones. `igs_profiles_scheduled{tier}` counts the profiles per tier; size the exits from it.
+- **Clients' accounts (D-088)** go hot by the platform's daily request on `registry.account_request.v1`, and back to auto the same way.
+  - The posting rate, the quiet tier and discovery never move a pinned account. A repeated request changes nothing.
+  - `igs_account_requests_total{action, outcome}` counts them: `applied`, `unchanged`, `not_scheduled` (passed over), `hot_full`, `unknown_id` (an ID igs never read, sent without a username), `invalid`.
+  - Which accounts are requested is confidential. The request log shows neither username, ID nor hash; look for the request ID, shown only when it is a UUID.
+- **`IgsIgHotTierNearCap`** fires when the hot tier is 90% full (`igs_hot_profiles` of `igs_hot_profiles_max`, paused accounts included). At the cap, one more is refused and keeps its slower tier until there is room: the API answers 409, and a new account requested as hot is added on auto. Raise `ig.schedule.tiers.hot_max` only if the exits can carry more.
+- **Comments of hot accounts' posts** (`ig.schedule.hot_comments`): each post is checked at every run for 48 hours, every 3 hours to 72, then daily to 7 days, at most 30 posts a run. A check is one post page (about 119 KB); the comments are read only when their count changed. Other accounts' posts wait twice as long after each refresh.
+- **Cost of a hot account at 45 minutes** (estimate, not measured on Instagram): about 90 requests a day at 2 posts a week, 240 at 2 posts a day, 840 at 10 posts a day; most are post pages. 30 of them add about 2,000 to 21,000 requests a day, about 5,000 for average ones. Ten exits carry about 216,000.
+- **Cost of the default tiers:** each run is 5 to 10 requests, and one exit sends 900 an hour. So one exit carries 15 to 30 hot profiles at 10 minutes, 90 to 180 warm ones, or 270 to 540 long-tail ones. `igs_profiles_scheduled{tier}` counts the profiles per tier; size the exits from it.
 
 `IgsIgScheduleLag` fires when profiles are a full interval overdue: the fleet does not keep up. Then:
 - add crawler capacity (KEDA max replicas) or ISP exits;

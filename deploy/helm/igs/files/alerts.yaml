@@ -419,6 +419,21 @@ groups:
             Add crawler capacity or ISP exits, or lengthen
             ig.schedule.interval.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#schedule
+      - alert: IgsIgHotTierNearCap
+        # The accounts clients own or watch (D-088). At the cap a new one
+        # keeps its slower tier and misses the hourly check.
+        expr: |
+          max(igs_hot_profiles * on (instance) group_left () (igs_scheduler_leader == 1))
+            / max((igs_hot_profiles_max > 0) * on (instance) group_left () (igs_scheduler_leader == 1)) >= 0.9
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "The hot tier is {{ $value | humanizePercentage }} full"
+          description: >-
+            At the cap, further accounts are refused and stay on a slower
+            tier. Raise ig.schedule.tiers.hot_max if the exits can carry
+            more, or move accounts off the tier.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#schedule
       - alert: IgsIgNoData
         # REQ-008 fix 19 (F3): nothing stored for one full long-tail
         # interval (3 h), in which every registered profile is read at least

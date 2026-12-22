@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -219,5 +220,55 @@ func TestTiererScores(t *testing.T) {
 	// big: 6 (reach) + 6 (relevance, capped) + log2(15); small: 2 + 0.75; listed: 2 + 3.
 	if !(got["u:big"] > got["u:listed"] && got["u:listed"] > got["u:small"]) || got["u:small"] < 2.7 || got["u:small"] > 2.8 {
 		t.Fatalf("scores %v", got)
+	}
+}
+
+// A hot profile's posts are refreshed by their age (D-088): at every check
+// under 48 hours, every 3 hours to 72, then daily. Other profiles' posts
+// wait for next_refresh_at.
+func TestHotCommentRefreshes(t *testing.T) {
+	db := testenv.PostgresIG(t)
+	ctx := context.Background()
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pk = 42
+	for i, c := range []struct {
+		age, since float64 // hours since it was posted, and since its last refresh (0: none)
+		later      bool    // next_refresh_at not reached
+		hot, other bool
+	}{
+		{1, 0, true, true, false},
+		{47, 0.75, true, true, false},
+		{49, 0.75, true, false, false},
+		{49, 2.7, true, true, false}, // the fourth check, 18 minutes early
+		{71, 0, true, true, false},
+		{71, 0.75, false, false, true},
+		{73, 3, true, false, false},
+		{73, 24, true, true, false},
+		{169, 48, false, false, false}, // past post_refresh_window
+	} {
+		media := int64(1000 + i)
+		if _, err := db.Exec(ctx, `INSERT INTO post_index (media_pk, taken_at, owner_pk, shortcode)
+			VALUES ($1::bigint, now() - make_interval(secs => $2 * 3600), $3, 'c' || $1::bigint)`, media, c.age, pk); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO post_refresh (media_pk, user_pk, taken_at, next_refresh_at, last_refresh_at)
+			SELECT media_pk, owner_pk, taken_at, now() + CASE WHEN $2 THEN interval '1 day' ELSE interval '-1 minute' END,
+				CASE WHEN $3::float8 > 0 THEN now() - make_interval(secs => $3::float8 * 3600) END
+			FROM post_index WHERE media_pk = $1`, media, c.later, c.since); err != nil {
+			t.Fatal(err)
+		}
+		p := &Planner{DB: db, Cfg: cfg}
+		for hot, want := range map[bool]bool{true: c.hot, false: c.other} {
+			_, due, err := p.dueRefreshes(ctx, pk, hot, 45*60)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.Contains(due, media); got != want {
+				t.Errorf("a post of %vh refreshed %vh ago: due %v on a hot profile %v, want %v", c.age, c.since, got, hot, want)
+			}
+		}
 	}
 }

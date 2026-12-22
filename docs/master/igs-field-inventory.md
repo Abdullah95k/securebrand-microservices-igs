@@ -144,7 +144,7 @@ A row is stored only when a count changed. **Every re-read post has a metrics se
 
 ### comment (unified: comment)
 
-**Fetched:** Every top-level comment of each new post, newest first, about 24 a page (`max_comments_per_post: 0` = no cap); again on each re-read within 7 days, stopping at stored ones; skipped when the comment count is unchanged.
+**Fetched:** Every top-level comment of each new post, newest first, about 24 a page (`max_comments_per_post: 0` = no cap); again on each re-read within 7 days, stopping at stored ones; skipped when the comment count is what it was at the last read (for hot accounts at every check for 48 hours, D-088).
 
 Comment = top-level comment. Replies: none logged out. A comments page is about 4 to 9 KB.
 

@@ -175,10 +175,11 @@ func profilesTier(ctx context.Context, cfg *config.Config, args []string) error 
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM profile_schedule WHERE profile_ref = ANY($1)`, refs).Scan(&n); err != nil {
 		return err
 	}
-	if err := dispatch.SetPlacement(ctx, db, refs, pl); err != nil {
+	moved, err := dispatch.SetPlacement(ctx, db, cfg, refs, pl)
+	if err != nil {
 		return err
 	}
-	printJSON(map[string]any{"tier": pl.Tier, "interval": pl.Interval.String(), "adaptive": pl.Adaptive, "changed": n,
+	printJSON(map[string]any{"tier": pl.Tier, "interval": pl.Interval.String(), "adaptive": pl.Adaptive, "changed": moved,
 		"not_registered": int64(len(refs)) - n, "invalid": invalid})
 	return nil
 }

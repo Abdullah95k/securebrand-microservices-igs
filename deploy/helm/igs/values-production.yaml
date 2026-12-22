@@ -77,6 +77,10 @@ config:
       pii_mode: full
     schedule:
       tiers:
+        # Clients' accounts are checked hourly (the owner's pilot plan,
+        # D-088): 45 minutes and up to 10% jitter leave room for the run
+        # itself. The default, 10m, costs too many requests logged out.
+        hot: 45m
         # Accounts posting less than weekly are visited once a day, not
         # every 3 hours (owner's D-055, 11 Nov 2026). Placed by the tierer
         # daily from the last 14 days' posts; a quiet account that starts
