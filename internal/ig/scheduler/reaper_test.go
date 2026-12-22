@@ -6,20 +6,34 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
 	coveragev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/coverage/v1"
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
+	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/jobs"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/testenv"
 )
 
+// jobsCounted is igs_jobs_total of a status, on the lane the tests' jobs use.
+func jobsCounted(t *testing.T, status string) float64 {
+	t.Helper()
+	var m dto.Metric
+	if err := metrics.Jobs.WithLabelValues(status, topics.LaneName(igstaskv1.Lane(1))).Write(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m.GetCounter().GetValue()
+}
+
 // A job the reaper ends appears once on ig.job.v1 and once on
-// collection.coverage.v1, with class "stalled" and why. While the events
+// collection.coverage.v1, with class "stalled" and why, and is
+// counted once in igs_jobs_total. While the events
 // can't be sent the job stays open, and the next tick ends it.
 func TestReaperPublishes(t *testing.T) {
 	brokers := testenv.Kafka(t)
@@ -61,6 +75,7 @@ func TestReaperPublishes(t *testing.T) {
 		return out
 	}
 
+	partial, failed := jobsCounted(t, "partial"), jobsCounted(t, "failed")
 	broken := producer()
 	broken.Close()
 	r := &Reaper{DB: db, Jobs: tracker, Producer: broken, After: time.Second}
@@ -71,6 +86,9 @@ func TestReaperPublishes(t *testing.T) {
 		if s != "running" {
 			t.Errorf("job %s is %s after a failed send, want still running", id, s)
 		}
+	}
+	if p, f := jobsCounted(t, "partial")-partial, jobsCounted(t, "failed")-failed; p != 0 || f != 0 {
+		t.Errorf("counted %v partial and %v failed for jobs still open", p, f)
 	}
 
 	good := producer()
@@ -83,6 +101,9 @@ func TestReaperPublishes(t *testing.T) {
 	}
 	if s := statuses(); s[stalled] != "partial" || s[lost] != "failed" || s[fresh] != "running" {
 		t.Errorf("statuses %v", s)
+	}
+	if p, f := jobsCounted(t, "partial")-partial, jobsCounted(t, "failed")-failed; p != 1 || f != 1 {
+		t.Errorf("counted %v partial and %v failed, want each job once", p, f)
 	}
 
 	cov, evs := map[string]*coveragev1.JobCoverage{}, map[string]*commonv1.JobEvent{}

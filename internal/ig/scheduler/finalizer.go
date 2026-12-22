@@ -46,6 +46,9 @@ type Finalizer struct {
 
 	held    map[string]bool
 	pending []finalBatch
+	// publish sends a finished job's events; nil is publishEnd (tests
+	// replace it).
+	publish func(context.Context, jobEnd) error
 }
 
 type finalBatch struct {
@@ -89,7 +92,12 @@ func (f *Finalizer) Tick(ctx context.Context) error {
 		group = f.Producer.Topic(persist.Group)
 	}
 	keep := f.pending[:0]
+	unsent := false
 	for _, b := range f.pending {
+		if unsent {
+			keep = append(keep, b)
+			continue
+		}
 		caught, err := kafka.GroupCaughtUp(ctx, f.Producer.Client(), group, b.ends)
 		if err != nil {
 			slog.Warn("igs finalizer: offset check failed", "err", err)
@@ -102,10 +110,19 @@ func (f *Finalizer) Tick(ctx context.Context) error {
 		if timedOut && !caught {
 			slog.Warn("igs finalizer: persister lag; finalizing anyway", "jobs", len(b.jobs))
 		}
-		for _, id := range b.jobs {
+		for i, id := range b.jobs {
 			delete(f.held, id)
 			if err := f.Finalize(ctx, id); err != nil {
 				slog.Error("igs finalizer: job failed to finalize", "job", id, "err", err)
+				if errors.Is(err, errSend) {
+					// The rest would wait as long when Kafka is away: they go
+					// first on the next tick, and this job after them.
+					unsent = true
+					if b.jobs = b.jobs[i+1:]; len(b.jobs) > 0 {
+						keep = append(keep, b)
+					}
+					break
+				}
 				continue // still in the set: taken again on the next tick
 			}
 			if err := f.Jobs.Finalized(ctx, id); err != nil {
@@ -119,7 +136,9 @@ func (f *Finalizer) Tick(ctx context.Context) error {
 
 // Finalize makes one job terminal: its status from its counters and post
 // states, its completeness, the schedule's failure count, the comment
-// refreshes of the profile's recent posts, and its ig.job.v1 event.
+// refreshes of the profile's recent posts, and its events. The events are
+// sent in the transaction that ends the job: when the send fails, nothing is
+// written, the job stays open and the next tick finalizes it again.
 func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 	jid, err := uuid.Parse(id)
 	if err != nil {
@@ -175,11 +194,19 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 	cb, _ := json.Marshal(c)
 	compb, _ := json.Marshal(comp)
 	now := time.Now().UTC()
+	end := jobEnd{id: id, kind: kind, status: final, ref: ref, userPK: userPK, created: created, finished: now, counters: c, comp: comp}
+	ended := false
 	err = pgx.BeginFunc(ctx, f.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE jobs SET status = $2, counters = $3, completeness = $4, finished_at = $5,
-			user_pk = COALESCE(user_pk, $6) WHERE job_id = $1`, jid, final, cb, compb, now, userPK); err != nil {
+		tag, err := tx.Exec(ctx, `UPDATE jobs SET status = $2, counters = $3, completeness = $4, finished_at = $5,
+			user_pk = COALESCE(user_pk, $6) WHERE job_id = $1 AND status IN ('running','cancelling','finalizing')`,
+			jid, final, cb, compb, now, userPK)
+		if err != nil {
 			return err
 		}
+		if tag.RowsAffected() == 0 {
+			return nil // ended meanwhile: counted and published there
+		}
+		ended = true
 		if _, err := tx.Exec(ctx, `UPDATE profile_schedule SET user_pk = COALESCE(user_pk, $2),
 			consecutive_failures = CASE WHEN $3 IN ('completed','partial') THEN 0 ELSE consecutive_failures + 1 END
 			WHERE last_job_id = $1`, jid, userPK, final); err != nil {
@@ -188,26 +215,19 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 		if err := coverage(ctx, tx, posts); err != nil {
 			return fmt.Errorf("coverage: %w", err)
 		}
-		if userPK == nil || final == "cancelled" || final == "failed" {
-			return nil
+		if userPK != nil && final != "cancelled" && final != "failed" {
+			if err := f.refreshes(ctx, tx, *userPK); err != nil {
+				return err
+			}
 		}
-		// The profile's recent posts get comment refreshes; older ones leave.
-		g := f.Cfg.IG.Schedule
-		if _, err := tx.Exec(ctx, `INSERT INTO post_refresh (media_pk, user_pk, taken_at, next_refresh_at, last_comment_count)
-			SELECT p.media_pk, p.owner_pk, p.taken_at, now() + $3::int * interval '1 second', p.comment_count FROM posts p
-			WHERE p.owner_pk = $1 AND p.status = 'visible' AND p.kind <> 'highlight' AND p.taken_at > now() - $2::int * interval '1 second'
-			ON CONFLICT (media_pk) DO UPDATE SET last_comment_count = EXCLUDED.last_comment_count`,
-			*userPK, int(g.PostRefreshWindow.Seconds()), int(g.Interval.Seconds())); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `DELETE FROM post_refresh WHERE user_pk = $1 AND taken_at <= now() - $2::int * interval '1 second'`,
-			*userPK, int(g.PostRefreshWindow.Seconds()))
-		return err
+		return send(ctx, sendTimeout, func(ctx context.Context) error {
+			if f.publish != nil {
+				return f.publish(ctx, end)
+			}
+			return publishEnd(ctx, f.Producer, end)
+		})
 	})
-	if err != nil {
-		return err
-	}
-	if err := publishEnd(ctx, f.Producer, id, kind, final, ref, userPK, created, now, c, comp, nil); err != nil {
+	if err != nil || !ended {
 		return err
 	}
 	metrics.Jobs.WithLabelValues(final, topics.LaneName(igstaskv1.Lane(lane))).Inc()
@@ -217,32 +237,74 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 	return nil
 }
 
+// refreshes gives the profile's recent posts comment refreshes; older ones
+// leave.
+func (f *Finalizer) refreshes(ctx context.Context, tx pgx.Tx, userPK int64) error {
+	g := f.Cfg.IG.Schedule
+	if _, err := tx.Exec(ctx, `INSERT INTO post_refresh (media_pk, user_pk, taken_at, next_refresh_at, last_comment_count)
+			SELECT p.media_pk, p.owner_pk, p.taken_at, now() + $3::int * interval '1 second', p.comment_count FROM posts p
+			WHERE p.owner_pk = $1 AND p.status = 'visible' AND p.kind <> 'highlight' AND p.taken_at > now() - $2::int * interval '1 second'
+			ON CONFLICT (media_pk) DO UPDATE SET last_comment_count = EXCLUDED.last_comment_count`,
+		userPK, int(g.PostRefreshWindow.Seconds()), int(g.Interval.Seconds())); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM post_refresh WHERE user_pk = $1 AND taken_at <= now() - $2::int * interval '1 second'`,
+		userPK, int(g.PostRefreshWindow.Seconds()))
+	return err
+}
+
+// sendTimeout bounds the wait for a job's events: the producer itself
+// retries for as long as the broker is away, and the other jobs wait.
+const sendTimeout = 5 * time.Second
+
+// errSend marks a send that failed or took too long.
+var errSend = errors.New("events not sent")
+
+func send(ctx context.Context, timeout time.Duration, fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := fn(ctx); err != nil {
+		return fmt.Errorf("%w: %w", errSend, err)
+	}
+	return nil
+}
+
+// jobEnd is a job as it ended.
+type jobEnd struct {
+	id, kind, status, ref string
+	userPK                *int64
+	created, finished     time.Time
+	counters              map[string]int64
+	comp                  Completeness
+	// stalled is why the reaper ended it; nil for a job that ran to its end.
+	stalled *coveragev1.Reason
+}
+
 // publishEnd publishes a finished job's events: ig.job.v1 and the contract's
-// coverage of the same job (REQ-019 item 4.2). stalled is why the reaper
-// ended it; nil for a job that ran to its end. Both event IDs come from the
+// coverage of the same job (REQ-019 item 4.2). Both event IDs come from the
 // job and its outcome, so sending them again repeats the same events.
-func publishEnd(ctx context.Context, p *kafka.Producer, id, kind, final, ref string, userPK *int64, created, finished time.Time,
-	c map[string]int64, comp Completeness, stalled *coveragev1.Reason) error {
+func publishEnd(ctx context.Context, p *kafka.Producer, j jobEnd) error {
+	comp := j.comp
 	ev := &commonv1.JobEvent{
-		EventId: id + ":" + final, Platform: commonv1.Platform_PLATFORM_INSTAGRAM, JobId: id, Status: jobStatus(final),
-		Kind: kind, SubjectRef: ref, CreatedAt: timestamppb.New(created), FinishedAt: timestamppb.New(finished), Counters: c,
+		EventId: j.id + ":" + j.status, Platform: commonv1.Platform_PLATFORM_INSTAGRAM, JobId: j.id, Status: jobStatus(j.status),
+		Kind: j.kind, SubjectRef: j.ref, CreatedAt: timestamppb.New(j.created), FinishedAt: timestamppb.New(j.finished), Counters: j.counters,
 		Completeness: &commonv1.Completeness{Posts: comp.Posts, PostsComplete: comp.PostsComplete, PostsTruncated: comp.PostsTruncated,
 			MedianRatio: comp.MedianRatio, MinRatio: comp.MinRatio, CommentsReported: comp.CommentsReported,
 			CommentsCollected: comp.CommentsCollected},
 	}
-	if userPK != nil {
-		ev.SubjectId = *userPK
+	if j.userPK != nil {
+		ev.SubjectId = *j.userPK
 	}
-	cov := jobCoverage(id, kind, final, ref, userPK, created, finished, c, ev.Completeness)
-	if stalled != nil {
-		ev.Errors = []string{stalled.Detail}
-		cov.Reasons = append(cov.Reasons, stalled)
+	cov := jobCoverage(j.id, j.kind, j.status, j.ref, j.userPK, j.created, j.finished, j.counters, ev.Completeness)
+	if j.stalled != nil {
+		ev.Errors = []string{j.stalled.Detail}
+		cov.Reasons = append(cov.Reasons, j.stalled)
 	}
 	b := p.NewBatch()
-	if err := b.AddProto(ctx, topics.Job, id, ev); err != nil {
+	if err := b.AddProto(ctx, topics.Job, j.id, ev); err != nil {
 		return err
 	}
-	if err := b.AddProto(ctx, topics.CollectionCoverage, id, cov, normalize.Headers(cov)...); err != nil {
+	if err := b.AddProto(ctx, topics.CollectionCoverage, j.id, cov, normalize.Headers(cov)...); err != nil {
 		return err
 	}
 	return b.Wait(ctx)
@@ -411,13 +473,17 @@ func (f *Finalizer) deletions(ctx context.Context, job string, cancelled bool) (
 			at := time.Now().UTC()
 			em := emit.Emitter{Now: func() time.Time { return at }}
 			src := emit.Source{JobID: job, Query: "comments", Mode: commonv1.CrawlMode_CRAWL_MODE_FULL}
-			b := f.Producer.NewBatch()
-			for _, d := range dels {
-				if err := em.CommentDeleted(ctx, b, src, d); err != nil {
-					return 0, err
+			// Bounded as the job's events are, with room for a long list.
+			err := send(ctx, sendTimeout+time.Duration(len(dels))*time.Millisecond, func(ctx context.Context) error {
+				b := f.Producer.NewBatch()
+				for _, d := range dels {
+					if err := em.CommentDeleted(ctx, b, src, d); err != nil {
+						return err
+					}
 				}
-			}
-			if err := b.Wait(ctx); err != nil {
+				return b.Wait(ctx)
+			})
+			if err != nil {
 				return 0, err
 			}
 			// The persister may apply the events first; either way each comment
