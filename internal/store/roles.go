@@ -144,10 +144,12 @@ var grants = map[string]map[string][]string{
 		"discovery_pages":      {"SELECT", "UPDATE"},
 		"discovery_sources":    {"SELECT", "INSERT", "UPDATE"},
 		"post_index":           {"SELECT"},
-		"posts":                {"SELECT"},
-		"profiles":             {"SELECT"},
-		"queries":              {"SELECT"},
-		"suppression":          {"SELECT"},
+		// A post's comment count when its comments were last read.
+		"post_refresh": {"SELECT"},
+		"posts":        {"SELECT"},
+		"profiles":     {"SELECT"},
+		"queries":      {"SELECT"},
+		"suppression":  {"SELECT"},
 	},
 	"igsmedia": {
 		"media":      {"SELECT", "INSERT", "UPDATE"},

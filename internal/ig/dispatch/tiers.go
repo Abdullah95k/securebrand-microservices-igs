@@ -2,9 +2,11 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
@@ -67,15 +69,45 @@ func Place(cfg *config.Config, tier string, interval time.Duration) (Placement, 
 	return Placement{}, fmt.Errorf("tier %q must be hot, warm, long_tail, quiet, low or auto", tier)
 }
 
+// ErrHotFull refuses a profile the hot tier has no room for
+// (ig.schedule.tiers.hot_max).
+var ErrHotFull = errors.New("the hot tier is full (ig.schedule.tiers.hot_max)")
+
+// hotRoom is ErrHotFull when putting refs on the hot tier would exceed its
+// cap. Those already on it need no room.
+func hotRoom(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, cfg *config.Config, refs []string) error {
+	most := cfg.IG.Schedule.Tiers.HotMax
+	if most <= 0 {
+		return nil
+	}
+	var others int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM profile_schedule WHERE tier = 'hot' AND profile_ref <> ALL($1)`, refs).Scan(&others); err != nil {
+		return err
+	}
+	if others+len(refs) > most {
+		return ErrHotFull
+	}
+	return nil
+}
+
 // SetPlacement moves the profiles to pl: a pin, a custom interval, or back
 // to placement by posting rate (adaptive, re-placed at the next check).
-// A shorter interval brings the next run forward.
-func SetPlacement(ctx context.Context, db *pgxpool.Pool, refs []string, pl Placement) error {
-	_, err := db.Exec(ctx, `UPDATE profile_schedule SET tier = $2, interval_seconds = $3::int, adaptive = $4,
+// A shorter interval brings the next run forward. Profiles already placed so
+// are left as they are. It returns how many it moved.
+func SetPlacement(ctx context.Context, db *pgxpool.Pool, cfg *config.Config, refs []string, pl Placement) (int64, error) {
+	if pl.Tier == TierHot {
+		if err := hotRoom(ctx, db, cfg, refs); err != nil {
+			return 0, err
+		}
+	}
+	tag, err := db.Exec(ctx, `UPDATE profile_schedule SET tier = $2, interval_seconds = $3::int, adaptive = $4,
 			tier_changed_at = CASE WHEN $4 THEN NULL ELSE now() END,
 			next_run_at = least(next_run_at, now() + $3::int * interval '1 second')
-		WHERE profile_ref = ANY($1)`, refs, pl.Tier, int(pl.Interval.Seconds()), pl.Adaptive)
-	return err
+		WHERE profile_ref = ANY($1) AND NOT (adaptive AND $4)
+			AND (tier, interval_seconds, adaptive) IS DISTINCT FROM ($2, $3::int, $4)`, refs, pl.Tier, int(pl.Interval.Seconds()), pl.Adaptive)
+	return tag.RowsAffected(), err
 }
 
 // SetEnabled pauses or resumes the profiles refs name. Resuming runs a

@@ -106,6 +106,15 @@ var (
 	// ProfilesByTier counts the enabled profiles on the schedule per tier
 	// (hot, warm, long_tail, quiet, custom).
 	ProfilesByTier = gaugeVec("profiles_scheduled", "Enabled profiles on the schedule, by tier.", "tier")
+	// HotProfiles counts the profiles on the hot tier, paused ones
+	// included, against their cap (ig.schedule.tiers.hot_max; 0 = none).
+	HotProfiles    = gauge("hot_profiles", "Profiles on the hot tier, paused ones included.")
+	HotProfilesMax = gauge("hot_profiles_max", "Most profiles the hot tier may hold (0 = no cap).")
+	// AccountRequests counts the platform's account requests, by action and
+	// outcome: applied, unchanged, not_scheduled (passed over), hot_full (the
+	// hot tier had no room), unknown_id (an ID igs never read, without a
+	// username) or invalid.
+	AccountRequests = counterVec("account_requests_total", "Account requests of the platform, by action and outcome.", "action", "outcome")
 	// Normalized counts ig.* records mapped to content.* by
 	// igs-normalizer (outcome ok or undecodable).
 	Normalized   = counterVec("normalized_total", "ig.* records mapped to the content contract, by topic and outcome.", "topic", "outcome")

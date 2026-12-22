@@ -172,6 +172,9 @@ func (s *Server) registerProfile(w http.ResponseWriter, r *http.Request) {
 	reg.Ref, reg.Params = ref, map[string]any{"profile": req.Profile, "registered_by": reg.ClientID}
 	res, err := s.Dispatch.Register(r.Context(), s.Cfg, reg)
 	switch {
+	case errors.Is(err, dispatch.ErrHotFull):
+		httpapi.Problem(w, http.StatusConflict, "hot tier full", err.Error())
+		return
 	case errors.Is(err, dispatch.ErrUnknownProfile):
 		httpapi.Problem(w, http.StatusUnprocessableEntity, "unknown profile", err.Error())
 		return
@@ -371,7 +374,10 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if pl != nil {
-			if err := dispatch.SetPlacement(ctx, s.DB, []string{ref}, *pl); err != nil {
+			if _, err := dispatch.SetPlacement(ctx, s.DB, s.Cfg, []string{ref}, *pl); errors.Is(err, dispatch.ErrHotFull) {
+				httpapi.Problem(w, http.StatusConflict, "hot tier full", err.Error())
+				return
+			} else if err != nil {
 				httpapi.ServerError(w, err)
 				return
 			}

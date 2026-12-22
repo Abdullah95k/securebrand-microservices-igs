@@ -216,7 +216,7 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 			return fmt.Errorf("coverage: %w", err)
 		}
 		if userPK != nil && final != "cancelled" && final != "failed" {
-			if err := f.refreshes(ctx, tx, *userPK); err != nil {
+			if err := f.refreshes(ctx, tx, *userPK, posts); err != nil {
 				return err
 			}
 		}
@@ -238,14 +238,25 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 }
 
 // refreshes gives the profile's recent posts comment refreshes; older ones
-// leave.
-func (f *Finalizer) refreshes(ctx context.Context, tx pgx.Tx, userPK int64) error {
+// leave. last_comment_count is a post's count when its comments were last
+// read, which the post's own row can't tell: the reels tab updates that on
+// every visit. A post whose comments this job didn't read keeps it.
+func (f *Finalizer) refreshes(ctx context.Context, tx pgx.Tx, userPK int64, posts []jobs.PostState) error {
 	g := f.Cfg.IG.Schedule
+	var read, counts []int64
+	for _, p := range posts {
+		switch p.State {
+		case jobs.PostComplete, jobs.PostUpdated, jobs.PostTruncated, jobs.PostCapped:
+			read, counts = append(read, p.PostID), append(counts, p.Reported)
+		}
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO post_refresh (media_pk, user_pk, taken_at, next_refresh_at, last_comment_count)
-			SELECT p.media_pk, p.owner_pk, p.taken_at, now() + $3::int * interval '1 second', p.comment_count FROM posts p
+			SELECT p.media_pk, p.owner_pk, p.taken_at, now() + $3::int * interval '1 second', r.count
+			FROM posts p LEFT JOIN unnest($4::bigint[], $5::bigint[]) AS r(media_pk, count) ON r.media_pk = p.media_pk
 			WHERE p.owner_pk = $1 AND p.status = 'visible' AND p.kind <> 'highlight' AND p.taken_at > now() - $2::int * interval '1 second'
-			ON CONFLICT (media_pk) DO UPDATE SET last_comment_count = EXCLUDED.last_comment_count`,
-		userPK, int(g.PostRefreshWindow.Seconds()), int(g.Interval.Seconds())); err != nil {
+			ON CONFLICT (media_pk) DO UPDATE SET last_comment_count = EXCLUDED.last_comment_count
+				WHERE EXCLUDED.last_comment_count IS NOT NULL`,
+		userPK, int(g.PostRefreshWindow.Seconds()), int(g.Interval.Seconds()), read, counts); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `DELETE FROM post_refresh WHERE user_pk = $1 AND taken_at <= now() - $2::int * interval '1 second'`,

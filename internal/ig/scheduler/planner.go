@@ -65,6 +65,7 @@ type due struct {
 	lastJob  *uuid.UUID
 	refresh  bool
 	interval int
+	tier     string
 }
 
 // account names the profile in logs by its pk, never its username.
@@ -148,14 +149,14 @@ func (p *Planner) batch(ctx context.Context, n int, stretch float64) (int, error
 			last_run_at = now()
 		FROM d WHERE s.profile_ref = d.profile_ref
 		RETURNING s.profile_ref, s.user_pk, s.options, s.max_age_days, s.max_posts, s.last_job_id,
-			coalesce(s.next_profile_read_at <= now(), true), s.interval_seconds`,
+			coalesce(s.next_profile_read_at <= now(), true), s.interval_seconds, s.tier`,
 		n, g.Jitter, stretch, p.onTime)
 	if err != nil {
 		return 0, err
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (due, error) {
 		var d due
-		return d, r.Scan(&d.ref, &d.userPK, &d.options, &d.maxAge, &d.maxPosts, &d.lastJob, &d.refresh, &d.interval)
+		return d, r.Scan(&d.ref, &d.userPK, &d.options, &d.maxAge, &d.maxPosts, &d.lastJob, &d.refresh, &d.interval, &d.tier)
 	})
 	if err != nil {
 		return 0, err
@@ -185,8 +186,9 @@ func (p *Planner) batch(ctx context.Context, n int, stretch float64) (int, error
 		}
 		var posts []dispatch.PostRoot
 		var refreshed []int64
+		hot := d.tier == dispatch.TierHot && g.HotComments.EveryCheckFor > 0
 		if d.userPK != nil && lim.IncludeComments && g.PostRefreshPerRun > 0 {
-			if posts, refreshed, err = p.dueRefreshes(ctx, *d.userPK); err != nil {
+			if posts, refreshed, err = p.dueRefreshes(ctx, *d.userPK, hot, d.interval); err != nil {
 				slog.Warn("planner: post refreshes", d.account(), "err", err)
 				posts, refreshed = nil, nil
 			}
@@ -215,10 +217,13 @@ func (p *Planner) batch(ctx context.Context, n int, stretch float64) (int, error
 		}
 		if len(refreshed) > 0 {
 			// The next refresh waits twice as long as the last: comments come
-			// fast while a post is new and slow down after.
-			if _, err := p.DB.Exec(ctx, `UPDATE post_refresh SET refreshes = refreshes + 1, last_refresh_at = now(),
-					next_refresh_at = now() + make_interval(secs => $2::int * power(2, least(refreshes, 10)))
-				WHERE media_pk = ANY($1)`, refreshed, d.interval); err != nil {
+			// fast while a post is new and slow down after. A hot profile's
+			// posts go by their age (dueRefreshes) and don't slow down; the
+			// waits start from one interval if the profile leaves the tier.
+			if _, err := p.DB.Exec(ctx, `UPDATE post_refresh SET last_refresh_at = now(),
+					refreshes = refreshes + CASE WHEN $3 THEN 0 ELSE 1 END,
+					next_refresh_at = now() + make_interval(secs => $2::int * CASE WHEN $3 THEN 1 ELSE power(2, least(refreshes, 10)) END)
+				WHERE media_pk = ANY($1)`, refreshed, d.interval, hot); err != nil {
 				return 0, err
 			}
 		}
@@ -285,14 +290,22 @@ func (p *Planner) dueRechecks(ctx context.Context, userPK int64) ([]recheck, err
 }
 
 // dueRefreshes returns the profile's posts due a comment refresh (newest
-// first, at most ig.schedule.post_refresh_per_run), as post tasks.
-func (p *Planner) dueRefreshes(ctx context.Context, userPK int64) ([]dispatch.PostRoot, []int64, error) {
+// first, at most ig.schedule.post_refresh_per_run), as post tasks. Those of
+// a hot profile, checked every interval seconds, are due by their age
+// (ig.schedule.hot_comments); half an interval early counts as due, so a
+// check just short of then_every isn't put off to the next.
+func (p *Planner) dueRefreshes(ctx context.Context, userPK int64, hot bool, interval int) ([]dispatch.PostRoot, []int64, error) {
 	g := p.Cfg.IG.Schedule
 	rows, err := p.DB.Query(ctx, `SELECT r.media_pk, i.shortcode, r.taken_at, r.last_comment_count, p.permalink, p.comment_count
 		FROM post_refresh r JOIN post_index i ON i.media_pk = r.media_pk
 		LEFT JOIN posts p ON p.taken_at = r.taken_at AND p.media_pk = r.media_pk
-		WHERE r.user_pk = $1 AND r.next_refresh_at <= now() AND r.taken_at > now() - $2::int * interval '1 second'
-		ORDER BY r.taken_at DESC LIMIT $3`, userPK, int(g.PostRefreshWindow.Seconds()), g.PostRefreshPerRun)
+		WHERE r.user_pk = $1 AND r.taken_at > now() - $2::int * interval '1 second'
+			AND CASE WHEN NOT $4 THEN r.next_refresh_at <= now()
+				WHEN r.taken_at > now() - $5::int * interval '1 second' THEN true
+				ELSE coalesce(r.last_refresh_at <= now() + $8::int * interval '0.5 second'
+					- CASE WHEN r.taken_at > now() - $6::int * interval '1 second' THEN $7::int ELSE 86400 END * interval '1 second', true) END
+		ORDER BY r.taken_at DESC LIMIT $3`, userPK, int(g.PostRefreshWindow.Seconds()), g.PostRefreshPerRun, hot,
+		int(g.HotComments.EveryCheckFor.Seconds()), int(g.HotComments.ThenFor.Seconds()), int(g.HotComments.ThenEvery.Seconds()), interval)
 	if err != nil {
 		return nil, nil, err
 	}

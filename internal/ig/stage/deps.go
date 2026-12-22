@@ -443,15 +443,24 @@ func (d *Deps) keepRaw(ctx context.Context, query, parser string, body []byte, v
 	return d.GQL.Raw.Capture(ctx, graphql.Raw{Query: query, Parser: parser, Class: detect.OK, Body: body, Vars: vars})
 }
 
+// storedPost returns a stored post's comment count when its comments were
+// last read and its newest stored comment. The count comes from
+// post_refresh while the post is refreshed: the post's own row follows the
+// reels tab, which shows a new count before anyone read the new comments.
 func (d *Deps) storedPost(ctx context.Context, mediaPK int64) (count int64, newest time.Time, ok bool) {
 	if d.DB == nil {
 		return 0, time.Time{}, false
 	}
 	var c *int64
 	var n *time.Time
-	err := d.DB.QueryRow(ctx, `SELECT p.comment_count, (SELECT max(created_at) FROM comments c WHERE c.media_pk = p.media_pk)
-		FROM posts p JOIN post_index i ON i.media_pk = p.media_pk AND i.taken_at = p.taken_at WHERE p.media_pk = $1`, mediaPK).Scan(&c, &n)
+	err := d.DB.QueryRow(ctx, `SELECT CASE WHEN r.media_pk IS NULL THEN p.comment_count ELSE r.last_comment_count END,
+			(SELECT max(created_at) FROM comments c WHERE c.media_pk = p.media_pk)
+		FROM posts p JOIN post_index i ON i.media_pk = p.media_pk AND i.taken_at = p.taken_at
+		LEFT JOIN post_refresh r ON r.media_pk = p.media_pk WHERE p.media_pk = $1`, mediaPK).Scan(&c, &n)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+			slog.Warn("post: stored counts not read; reading every comment", "err", err)
+		}
 		return 0, time.Time{}, false
 	}
 	if c != nil {

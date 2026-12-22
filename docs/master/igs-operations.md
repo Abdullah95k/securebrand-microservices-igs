@@ -105,7 +105,7 @@ Replication is 3 on every topic. Partitions are as in `configs/ig/topics.yaml`.
 | `content.media.deleted.v1` | Janitor produces | media ID | `media.v1.MediaDeleted` | The platform's | 168 h | (the platform's) |
 | `collection.coverage.v1` | Scheduler (finalizer) produces, one per finished job; the platform's writer consumes | job ID | Contract `securebrand.coverage.v1.JobCoverage`: kind, status, counters (shared names, igs's own as `ig.<name>`), completeness, reasons (wall, login_required, private, removed, limit, rate_limited) | The platform's | 168 h | (the platform's writer) |
 | `discovery.candidate.v1` | Scheduler (discovery's vetter) produces, one per decision; the platform consumes | the account ID, or `ig:u:<handle>` | Contract `securebrand.discovery.v1.Candidate`: outcome (added, not relevant, second list, unavailable), source, evidence, relevance | The platform's | 168 h | (the platform's) |
-| `registry.account_request.v1` | The platform's registry gateway produces; the scheduler's leader consumes Instagram's requests when `ig.account_requests.enabled` (off) | platform + account reference | Contract `securebrand.registry.v1.AccountRequest`: add, update, pause, resume, collect now | The platform's | 168 h | `igs-ig-account-requests` |
+| `registry.account_request.v1` | The platform's registry gateway produces; the scheduler's leader consumes Instagram's requests when `ig.account_requests.enabled` (on in production) | platform + account reference | Contract `securebrand.registry.v1.AccountRequest`: add, update, pause, resume, collect now | The platform's | 168 h | `igs-ig-account-requests` |
 | `ig.job.v1` | Scheduler produces | job ID | `common.v1.JobEvent` | 12 | 168 h | (none today) |
 | `ig.erasure.v1` | Scheduler (eraser) produces, for the other services; no igs component consumes it (igs erases through the database) | Subject | `common.v1.Erasure` | 3 | 720 h | (none in igs) |
 | `content.account.v1`, `.account_snapshot.v1`, `.post.v1`, `.comment.v1`, `.metrics.v1` | Normalizer produces; the platform's writer consumes | As `registry/topics.yaml` says: the account ID (`ig:account:<pk>`) for accounts and snapshots; the post ID (`ig:post:<pk>`) for posts, comments and metrics | Contract v1.2.0: `securebrand.content.v1.Account`, `AccountSnapshot`, `Post`, `Comment`, `Metrics`; headers `sb-type`, `sb-contract` | The platform creates them | 168 h | (the platform's writer) |
@@ -320,7 +320,7 @@ The users follow the platform's naming (`<service><role>`), since DigitalOcean a
 | User | May do on schema `ig` (r select, i insert, u update, d delete) |
 |---|---|
 | `igsapi` | `api_clients` ri, `comment_authors` r, `comments` r, `crawl_cursors` r, `discovery_candidates` riu, `discovery_keywords` riud, `erasure_requests` ri, `highlights` r, `jobs` riu, `media` r, `post_index` r, `post_metrics` r, `posts` r, `profile_registrations` rid, `profile_schedule` riud, `profile_snapshots` r, `profiles` r, `registry_sync_runs` r |
-| `igscrawler` | `client_params` r, `comments` r, `crawl_cursors` riu, `discovery_candidates` riu, `discovery_keywords` r, `discovery_sources` riu, `post_index` r, `posts` r, `profiles` r, `queries` r, `suppression` r |
+| `igscrawler` | `client_params` r, `comments` r, `crawl_cursors` riu, `discovery_candidates` riu, `discovery_keywords` r, `discovery_sources` riu, `post_index` r, `post_refresh` r, `posts` r, `profiles` r, `queries` r, `suppression` r |
 | `igsmedia` | `media` riu, `media_acks` riu, `suppression` r |
 | `igspersister` | `comment_authors` riu, `comment_edits` ri, `comment_metrics` ri, `comments` riu, `highlights` riu, `media` riu, `post_edits` ri, `post_index` ri, `post_metrics` ri, `post_owners` ri, `posts` riu, `profile_snapshots` ri, `profiles` riu, `suppression` r |
 | `igsregistrysync` | `client_params` r, `leases` riud, `posts` r, `profiles` r, `queries` riu, `registry_sync_runs` ri |
@@ -556,7 +556,7 @@ Are any logged?
 | AI or API fees | None | None | - |
 | Kafka, ClickHouse, cluster base | Shared, not included | Shared | - |
 
-Hot accounts:
+Hot accounts in production (every 45 minutes since 22 December, D-088): about 90 to 840 requests a day each, by how often they post; see the runbook, "Schedule". The figures below are for the default, every 10 minutes:
 - one account visited every 10 minutes is 144 visits a day;
 - with the reels re-read as it is today, that's about 300 to 3,000 requests a day per hot account;
 - with the fix, about 300.

@@ -86,6 +86,11 @@ func (d *Dispatcher) Register(ctx context.Context, cfg *config.Config, r Registr
 			now := time.Now()
 			changed = &now
 		}
+		if pl.Tier == TierHot && !r.KeepSchedule {
+			if err := hotRoom(ctx, tx, cfg, []string{r.Ref}); err != nil {
+				return err
+			}
+		}
 		if err := tx.QueryRow(ctx, `INSERT INTO profile_schedule AS t (profile_ref, user_pk, enabled, interval_seconds, next_run_at,
 				options, max_age_days, max_posts, next_profile_read_at, tier, adaptive, tier_changed_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + $9::int * interval '1 second', $10, $11, $12)

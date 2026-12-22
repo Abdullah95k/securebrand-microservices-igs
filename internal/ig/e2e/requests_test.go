@@ -25,7 +25,7 @@ func TestAccountRequests(t *testing.T) {
 	apply := func(r *registryv1.AccountRequest) {
 		t.Helper()
 		r.Platform, r.Account = "ig", acct
-		if err := h.Apply(ctx, r); err != nil {
+		if _, err := h.Apply(ctx, r); err != nil {
 			t.Fatalf("%v: %v", r.Action, err)
 		}
 	}
