@@ -81,7 +81,10 @@ func (d due) account() slog.Attr {
 // starts its run, until none is due or the tick has run for
 // scheduler.planner_interval: no number of profiles is too many for one
 // tick to keep up with, short of the database. A failing profile backs
-// off: its interval doubles per consecutive failure, up to 30 days.
+// off: its interval doubles per consecutive failure, up to 30 days. A hot
+// one keeps its interval (D-088: clients' accounts are checked hourly, also
+// right after an outage). What rests after a rate limit or a login wall is
+// the exit, in the crawler, whichever account asks.
 func (p *Planner) Tick(ctx context.Context) error {
 	stretch := 1.0
 	if p.Redis != nil && p.Cfg.IG.BudgetOn() {
@@ -144,7 +147,7 @@ func (p *Planner) batch(ctx context.Context, n int, stretch float64) (int, error
 		)
 		UPDATE profile_schedule s SET
 			next_run_at = now() + make_interval(secs => s.interval_seconds * $3::float8
-				* least(power(2, s.consecutive_failures), 2592000.0 / s.interval_seconds)
+				* CASE WHEN s.tier = 'hot' THEN 1 ELSE least(power(2, s.consecutive_failures), 2592000.0 / s.interval_seconds) END
 				* (1 + (random() * 2 - 1) * $2)),
 			last_run_at = now()
 		FROM d WHERE s.profile_ref = d.profile_ref

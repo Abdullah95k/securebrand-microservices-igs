@@ -84,11 +84,19 @@ func (t *Tierer) Tick(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	var hot int
-	if err := t.DB.QueryRow(ctx, `SELECT count(*) FROM profile_schedule WHERE tier = 'hot'`).Scan(&hot); err != nil {
+	// Late: due for over an hour since its last check that got an answer (an
+	// account that is gone was checked too), or since it went hot.
+	var hot, late int
+	if err := t.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE s.enabled AND (s.paused_until IS NULL OR s.paused_until < now())
+			AND greatest(s.created_at, s.tier_changed_at, (SELECT max(j.finished_at) FROM jobs j
+				WHERE j.profile_ref = s.profile_ref AND j.created_at > now() - interval '7 days'
+					AND (j.status IN ('completed', 'partial') OR (j.counters->>'profiles_unavailable')::bigint > 0)))
+				< now() - make_interval(secs => s.interval_seconds + 3600))
+		FROM profile_schedule s WHERE s.tier = 'hot'`).Scan(&hot, &late); err != nil {
 		return err
 	}
 	metrics.HotProfiles.Set(float64(hot))
+	metrics.HotProfilesLate.Set(float64(late))
 	metrics.HotProfilesMax.Set(float64(tc.HotMax))
 	return nil
 }

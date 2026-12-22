@@ -46,6 +46,10 @@ groups:
         expr: max by (group, topic) (igs_kafka_consumer_lag{group=~"igs-ig-.*"} * on (instance) group_left () (igs_scheduler_leader == 1))
       - record: igs:ig_leader:profiles_scheduled
         expr: sum(igs_profiles_scheduled * on (instance) group_left () (igs_scheduler_leader == 1))
+      - record: igs:ig_leader:hot_profiles_scheduled
+        expr: sum(igs_profiles_scheduled{tier="hot"} * on (instance) group_left () (igs_scheduler_leader == 1))
+      - record: igs:ig_leader:hot_profiles_late
+        expr: sum(igs_hot_profiles_late * on (instance) group_left () (igs_scheduler_leader == 1))
 
   - name: igs.ig.instagram
     rules:
@@ -433,6 +437,23 @@ groups:
             At the cap, further accounts are refused and stay on a slower
             tier. Raise ig.schedule.tiers.hot_max if the exits can carry
             more, or move accounts off the tier.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#schedule
+      - alert: IgsIgHotAccountsLate
+        # Clients' accounts are checked hourly (D-088). Over 10% of them, and
+        # more than one unless that is all there are. Quiet while no crawler
+        # finishes a task: collection is paused, or IgsIgCrawlersIdleWithBacklog
+        # and IgsIgNoData say that it stopped.
+        expr: |
+          igs:ig_leader:hot_profiles_late / igs:ig_leader:hot_profiles_scheduled > 0.10
+            and (igs:ig_leader:hot_profiles_late >= 2 or igs:ig_leader:hot_profiles_late == igs:ig_leader:hot_profiles_scheduled)
+            and on () sum(rate(igs_tasks_total{stage=~"profile|post"}[30m])) > 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the hot accounts are over an hour late"
+          description: >-
+            The accounts clients own or watch aren't checked hourly. Look at
+            resting exits, the block rate and the P1 backlog.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#schedule
       - alert: IgsIgNoData
         # REQ-008 fix 19 (F3): nothing stored for one full long-tail

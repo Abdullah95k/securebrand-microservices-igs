@@ -110,6 +110,9 @@ var (
 	// included, against their cap (ig.schedule.tiers.hot_max; 0 = none).
 	HotProfiles    = gauge("hot_profiles", "Profiles on the hot tier, paused ones included.")
 	HotProfilesMax = gauge("hot_profiles_max", "Most profiles the hot tier may hold (0 = no cap).")
+	// HotProfilesLate counts the enabled ones whose check is over an hour
+	// overdue.
+	HotProfilesLate = gauge("hot_profiles_late", "Enabled profiles on the hot tier whose check is over an hour overdue.")
 	// AccountRequests counts the platform's account requests, by action and
 	// outcome: applied, unchanged, not_scheduled (passed over), hot_full (the
 	// hot tier had no room), unknown_id (an ID igs never read, without a
