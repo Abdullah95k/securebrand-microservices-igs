@@ -66,6 +66,16 @@ func (s *Suppression) Replacement(key []byte) (Erased, bool) {
 	return e, ok
 }
 
+// Any reports whether anyone is erased.
+func (s *Suppression) Any() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.authors) > 0
+}
+
 // PageSuppressed reports whether an account (a page or a profile) must not
 // be crawled.
 func (s *Suppression) PageSuppressed(id int64) bool {

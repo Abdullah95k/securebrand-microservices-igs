@@ -149,7 +149,7 @@ Postgres stores a reel's metrics only when they change, and since REQ-019 so doe
 | `jobs`, `crawl_cursors`, `post_refresh`, `profile_schedule`, `profile_registrations` | Working state | No | About 8,000 jobs a day (kept forever since REQ-008 fix 10) |
 | `queries`, `client_params`, `registry_sync_runs` | GraphQL registry | No | Small |
 | `discovery_candidates`, `discovery_vets`, `discovery_sources`, `discovery_keywords` | Discovery | No | Depends on discovery being on |
-| `api_clients`, `erasure_requests`, `suppression` | API keys, privacy | No | Small |
+| `api_clients`, `erasure_requests`, `suppression`, `raw_sweeps` | API keys, privacy | No | Small |
 
 Retention:
 - Content and history are **kept forever** (owner, 3 November): `privacy.retention.comments_days`, `metrics_days` and `authors_inactive_days` are 0.
@@ -352,7 +352,7 @@ What it costs: each user holds a few server connections while busy, because PgBo
 | crawler-profile, crawler-post | raw (`igs/30d/`, `igs/keep/`) | Write. Each also checks that the bucket exists at start |
 | media-downloader | media (`igs/`) | Read, write and delete: it uploads, removes a failed upload, and signs the URLs analysis downloads with (`media.presign`), which need read |
 | media-janitor | media (`igs/`) | List and delete: acknowledged media, the TTL sweep, orphans |
-| scheduler | media (`igs/`) | Delete: erasure requests remove the media files |
+| scheduler | media (`igs/`); raw (`igs/30d/`, `igs/keep/`) | Media: delete (erasure requests remove the profile pictures). Raw: list, read and write (the sweep rewrites the files that name an erased person). Without the raw bucket it runs on, but erasures stay `applied` and unanswered |
 | every other component | none | crawler-retry included: the retry relay reads nothing from Instagram (`app.Fetches`) |
 
 `igsctl backup` (the backups bucket) is an operator's tool and keeps the shared key.

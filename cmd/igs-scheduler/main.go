@@ -89,10 +89,18 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 	// Crawlers learn of an erasure within suppression_refresh; what they sent
 	// before that is stored within minutes.
 	eraser := &iggdpr.Eraser{DB: db, Producer: producer, HMACKey: []byte(cfg.IG.Privacy.AuthorHMACKey), Mode: cfg.IG.Erasure.Mode,
-		Settle: cfg.Crawler.SuppressionRefresh + 10*time.Minute, KeptRaw: cfg.S3.RawBucket != ""}
+		Settle: cfg.Crawler.SuppressionRefresh + 10*time.Minute, KeptRaw: cfg.S3.Endpoint != ""}
 	if cfg.S3.Endpoint != "" {
 		if eraser.S3, err = igapp.OpenS3(ctx, cfg, cfg.S3.MediaBucket); err != nil {
 			return err
+		}
+	}
+	sweep := &iggdpr.RawSweep{DB: db, Bucket: cfg.S3.RawBucket, HMACKey: eraser.HMACKey, Every: 24 * time.Hour,
+		Prefixes: []string{cfg.S3.RawKeepPrefix, cfg.S3.RawSamplePrefix, cfg.S3.RawPrefix}}
+	if cfg.S3.Endpoint != "" {
+		// Without the raw bucket the scheduler runs on, and erasures wait.
+		if sweep.S3, err = igapp.OpenS3(ctx, cfg, cfg.S3.RawBucket); err != nil {
+			slog.Error("igs raw sweep: no raw bucket: erasures stay applied, without an answer", "err", err)
 		}
 	}
 	loops := []run.Func{
@@ -107,6 +115,9 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 		func(ctx context.Context) error { return scheduler.Every(ctx, "tiers", 5*time.Minute, tierer.Tick) },
 		func(ctx context.Context) error { return scheduler.Every(ctx, "consumer-lag", 30*time.Second, lag.Tick) },
 		func(ctx context.Context) error { return scheduler.Every(ctx, "erasure", 10*time.Second, eraser.Tick) },
+	}
+	if sweep.S3 != nil {
+		loops = append(loops, func(ctx context.Context) error { return scheduler.Every(ctx, "raw-sweep", time.Minute, sweep.Tick) })
 	}
 	if cfg.IG.AIMD.Enabled {
 		aimd := ratelimit.NewController(rdb, cfg.Kafka.TopicPrefix, cfg.IG.AIMD, cfg.IG.GlobalRPS)

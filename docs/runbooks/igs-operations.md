@@ -770,10 +770,17 @@ Requests come from `lifecycle.erasure.v1` (platform `ig`, group `igs-erasure`, c
   1. The rows change (status `applied`). What is still to send is stored with the change, so nothing is lost if a send fails.
   2. The profile pictures' files are deleted and the records sent.
   3. A second pass runs 11 minutes later (`crawler.suppression_refresh` + 10 minutes). It catches what crawlers wrote before they knew.
-  4. The answer goes out, and the request is `done` (or `refused`).
-- **Held for now:** while raw answers are kept (`s3.raw_bucket`) and nothing cleans them, a request stays `applied` and isn't answered, because the contract's `DONE` covers them too. It is passed over again once a day.
+  4. The raw sweep takes the person out of the kept raw answers (below).
+  5. One last pass, then the answer goes out, and the request is `done` (or `refused`).
+- **The raw sweep** (`igs/keep/failures/`, `igs/keep/sample/` and `igs/30d/`) rewrites in place each file that names the person.
+  - Their ids and links become the replacement; their name, username, picture and bio go. Posts, texts and everyone else stay.
+  - Of a page, only its embedded JSON is kept: that is all igs reads of it. An answer that names them and can't be rewritten is dropped, but its line stays (`"erased": true`), so every `raw_ref` still points to the right line.
+  - It starts at most once every 24 hours, only when an erasure waits for it, and reads every file once, at half speed. So an answer can take a day or two. `raw_sweeps` shows how far it is (`after_key`, `objects`, `rewritten`); after a restart it goes on from there.
+  - A file that can't be read is left as it is, logged, and counted in `igs_raw_sweep_objects_total{result="unreadable"}`.
+  - New answers are cleaned before they are kept, from about a minute after the erasure.
+  - Backups aren't touched.
 - **Answers:** `lifecycle.erasure_outcomes.v1`, key `<request_id>:igs`, for requests from `lifecycle.erasure.v1` only. `DONE`; `NOTHING_HELD` (igs held nothing, and knows the person now all the same); or `REFUSED` with `INVALID` or `REPLACEMENT_TAKEN` (the replacement already stands for someone else). None is sent in `record`. A request id that names a subject, or none at all, can't be answered.
 - **A refused request** sent again with the same request id is taken again.
-- **Failures** are tried again every minute, with the error on the request. `igs_erasure_out_total{result}` counts `done`, `nothing_held`, `refused` and `failed` (one try). `IgsIgErasureFailing` fires when one stays stuck.
+- **Failures** are tried again every minute, with the error on the request. `igs_erasure_out_total{result}` counts `done`, `nothing_held`, `refused` and `failed` (one try). A raw sweep that fails counts as `failed` too, and is tried again every minute. `IgsIgErasureFailing` fires when one stays stuck.
 
 `GET /v1/erasure-requests/{id}` shows the progress.

@@ -346,8 +346,16 @@ func (s *Stack) StartMedia(t *testing.T) {
 // StartEraser runs the erasure loop, as igs-scheduler's leader does.
 func (s *Stack) StartEraser() {
 	e := &iggdpr.Eraser{DB: s.dbs["scheduler"], S3: s.S3, Producer: s.Producer, Suppression: s.Crawler.Suppression,
-		HMACKey: []byte(s.Cfg.IG.Privacy.AuthorHMACKey), Mode: iggdpr.ModeApply}
-	s.start("eraser", func(ctx context.Context) error { return scheduler.Every(ctx, "erasure", 100*time.Millisecond, e.Tick) })
+		HMACKey: []byte(s.Cfg.IG.Privacy.AuthorHMACKey), Mode: iggdpr.ModeApply, KeptRaw: s.copts.RawS3 != nil}
+	loops := []run.Func{func(ctx context.Context) error { return scheduler.Every(ctx, "erasure", 100*time.Millisecond, e.Tick) }}
+	if e.KeptRaw {
+		w := &iggdpr.RawSweep{DB: e.DB, S3: s.S3, Bucket: s.Cfg.S3.RawBucket, HMACKey: e.HMACKey,
+			Prefixes: []string{s.Cfg.S3.RawPrefix, s.Cfg.S3.RawKeepPrefix, s.Cfg.S3.RawSamplePrefix}}
+		loops = append(loops, func(ctx context.Context) error {
+			return scheduler.Every(ctx, "raw-sweep", 100*time.Millisecond, w.Tick)
+		})
+	}
+	s.start("eraser", loops...)
 }
 
 // WaitStatus waits until the job is terminal and returns its status.

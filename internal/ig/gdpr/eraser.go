@@ -10,6 +10,7 @@
 package gdpr
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -64,9 +65,9 @@ type Eraser struct {
 	// runs, before the request is answered: until then crawlers may not know
 	// the person, and records on their way may write them back.
 	Settle time.Duration
-	// KeptRaw: raw answers are kept, which nothing cleans yet, so no
-	// request can be called done (the contract's DONE covers them). It
-	// stays applied and is passed over again every day.
+	// KeptRaw: raw answers are kept, so a request is done only once
+	// RawSweep has cleaned them (the contract's DONE covers them). Until
+	// then it stays applied and is passed over again every day.
 	KeptRaw bool
 }
 
@@ -103,8 +104,14 @@ type progress struct {
 	Comments    []int64  `json:"comments,omitempty"`
 	Sounds      []string `json:"sounds,omitempty"`
 	// Account is the profile pk, for the account topics' tombstones.
-	Account int64    `json:"account,omitempty"`
-	Objects []object `json:"objects,omitempty"`
+	Account int64 `json:"account,omitempty"`
+	// PK and Names are what the raw answers know the person by.
+	PK    int64    `json:"pk,omitempty"`
+	Names []string `json:"names,omitempty"`
+	// WaitRaw: only the raw sweep is left; RawClean: it is through.
+	WaitRaw  bool     `json:"wait_raw,omitempty"`
+	RawClean bool     `json:"raw_clean,omitempty"`
+	Objects  []object `json:"objects,omitempty"`
 }
 
 type object struct {
@@ -205,11 +212,13 @@ func (e *Eraser) process(ctx context.Context, r *request, apply bool) (string, e
 		return "", err
 	}
 	again := p.First.Add(e.Settle)
-	if e.KeptRaw && !p.Last.Before(again) {
+	wait := e.KeptRaw && !p.RawClean && !p.Last.Before(again)
+	if wait {
 		again = p.Last.Add(24 * time.Hour)
 	}
 	if p.Last.Before(again) {
-		r.progress = &progress{First: p.First, Last: p.Last, Held: p.Held, Sent: true}
+		r.progress = &progress{First: p.First, Last: p.Last, Held: p.Held, Sent: true, Replacement: p.Replacement, PK: p.PK,
+			Names: p.Names, WaitRaw: wait, RawClean: p.RawClean}
 		_, err := e.DB.Exec(ctx, `UPDATE erasure_requests SET progress = $2, stats = $3, error = NULL, retry_at = $4 WHERE id = $1`,
 			r.id, r.progress, r.stats, again)
 		return "applied", err
@@ -262,6 +271,7 @@ type touched struct {
 	sounds   map[string]bool
 	account  int64
 	objects  []object
+	names    []string
 	// known: the person was erased before.
 	known bool
 }
@@ -293,19 +303,21 @@ func (e *Eraser) change(ctx context.Context, r *request, x Erasure, apply bool) 
 		return nil // rolled back: counts only
 	}
 	now := time.Now()
-	p := &progress{First: now, Last: now, Held: t.known, Replacement: er.Replacement, Stand: er.Stand, Account: t.account, Objects: t.objects,
-		Posts: slices.Sorted(maps.Keys(t.posts)), Comments: slices.Sorted(maps.Keys(t.comments)), Sounds: slices.Sorted(maps.Keys(t.sounds))}
-	if r.progress != nil { // a later pass
-		p.First, p.Held = r.progress.First, r.progress.Held
-	}
-	for k, n := range stats {
+	p := &progress{First: now, Last: now, Replacement: er.Replacement, Stand: er.Stand, Account: t.account, Objects: t.objects,
+		Posts: slices.Sorted(maps.Keys(t.posts)), Comments: slices.Sorted(maps.Keys(t.comments)), Sounds: slices.Sorted(maps.Keys(t.sounds)),
+		PK: x.UserPK, Names: t.names}
+	for _, n := range stats {
 		p.Held = p.Held || n > 0
-		if r.progress != nil {
-			stats[k] += r.stats[k]
-		}
 	}
-	if r.progress != nil {
-		stats["republished"] = r.stats["republished"]
+	if r.progress == nil {
+		p.Held = p.Held || t.known // a later pass knows them from the first
+	}
+	if q := r.progress; q != nil {
+		p.First, p.Held, p.PK, p.WaitRaw, p.RawClean = q.First, p.Held || q.Held, cmp.Or(p.PK, q.PK), q.WaitRaw, q.RawClean
+		p.Names = slices.Compact(slices.Sorted(slices.Values(append(p.Names, q.Names...))))
+		for k, n := range r.stats {
+			stats[k] += n
+		}
 	}
 	stats["applied"] = 1
 	if _, err := tx.Exec(ctx, `UPDATE erasure_requests SET status = 'applied', stats = $2, progress = $3, error = NULL, retry_at = NULL
@@ -390,6 +402,9 @@ func (e *Eraser) erase(ctx context.Context, tx pgx.Tx, x *Erasure, stats map[str
 			into[id] = true
 		}
 		return nil
+	}
+	if err := e.usernames(ctx, tx, x, t); err != nil {
+		return er, err
 	}
 	if err := e.eraseSounds(ctx, tx, x, er, stats, t); err != nil {
 		return er, err
@@ -486,13 +501,9 @@ func (e *Eraser) erase(ctx context.Context, tx pgx.Tx, x *Erasure, stats map[str
 	return er, nil
 }
 
-// eraseSounds takes the person's name off the original sounds they made, in
-// every post that uses one (artist is their username, and the title is made
-// from it); the sound's ID stays. A row stored before artist_pk was kept is
-// theirs by a username igs knew them by, or by its sound's ID.
-func (e *Eraser) eraseSounds(ctx context.Context, tx pgx.Tx, x *Erasure, er suppress.Erased, stats map[string]int64, t *touched) error {
-	pk := strconv.FormatInt(x.UserPK, 10)
-	rows, err := tx.Query(ctx, `WITH named AS (
+// usernames collects what igs knew the person as, before it goes.
+func (e *Eraser) usernames(ctx context.Context, tx pgx.Tx, x *Erasure, t *touched) error {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT lower(username) FROM (
 			SELECT username FROM comment_authors WHERE author_key = $1
 			UNION SELECT username FROM profiles WHERE user_pk = $2
 			UNION SELECT username FROM profile_snapshots WHERE user_pk = $2
@@ -503,16 +514,30 @@ func (e *Eraser) eraseSounds(ctx context.Context, tx pgx.Tx, x *Erasure, er supp
 				WHERE usertags @> jsonb_build_array(jsonb_build_object('user_pk', $3::text)) AND el->>'user_pk' = $3
 			UNION SELECT el->>'username' FROM posts, jsonb_array_elements(coauthors) el
 				WHERE coauthors @> jsonb_build_array(jsonb_build_object('user_pk', $3::text)) AND el->>'user_pk' = $3
-		), theirs AS (
+		) named WHERE username <> ''`, x.AuthorKey, x.UserPK, strconv.FormatInt(x.UserPK, 10))
+	if err != nil {
+		return fmt.Errorf("usernames: %w", err)
+	}
+	if t.names, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return fmt.Errorf("usernames: %w", err)
+	}
+	return nil
+}
+
+// eraseSounds takes the person's name off the original sounds they made, in
+// every post that uses one (artist is their username, and the title is made
+// from it); the sound's ID stays. A row stored before artist_pk was kept is
+// theirs by a username igs knew them by, or by its sound's ID.
+func (e *Eraser) eraseSounds(ctx context.Context, tx pgx.Tx, x *Erasure, er suppress.Erased, stats map[string]int64, t *touched) error {
+	rows, err := tx.Query(ctx, `WITH theirs AS (
 			SELECT media_pk, taken_at, music->>'audio_id' AS sound FROM posts WHERE music @> '{"original_audio": true}'
-				AND (music->>'artist_pk' = $3 OR (NOT music ? 'artist_pk'
-					AND lower(music->>'artist') IN (SELECT lower(username) FROM named WHERE username <> '')))
+				AND (music->>'artist_pk' = $1 OR (NOT music ? 'artist_pk' AND lower(music->>'artist') = ANY($2)))
 		)
-		UPDATE posts p SET music = (p.music - 'title' - 'artist') || jsonb_build_object('artist_pk', $4::text, 'artist_erased_id', $5::text)
+		UPDATE posts p SET music = (p.music - 'title' - 'artist') || jsonb_build_object('artist_pk', $3::text, 'artist_erased_id', $4::text)
 		WHERE p.music @> '{"original_audio": true}' AND ((p.taken_at, p.media_pk) IN (SELECT taken_at, media_pk FROM theirs)
 			OR (NOT p.music ? 'artist_pk' AND p.music->>'audio_id' IN (SELECT sound FROM theirs WHERE sound <> '')))
 		RETURNING p.media_pk, coalesce(p.music->>'audio_id', '')`,
-		x.AuthorKey, x.UserPK, pk, strconv.FormatInt(er.Stand, 10), er.Replacement)
+		strconv.FormatInt(x.UserPK, 10), t.names, strconv.FormatInt(er.Stand, 10), er.Replacement)
 	if err != nil {
 		return fmt.Errorf("sounds: %w", err)
 	}

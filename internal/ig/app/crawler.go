@@ -245,7 +245,8 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 	}
 	if o.RawS3 != nil && g.CaptureRaw != "none" {
 		sink := rawsink.New(o.RawS3, cfg.S3.RawBucket, rawsink.Options{Prefix: cfg.S3.RawPrefix, KeepPrefix: cfg.S3.RawKeepPrefix,
-			SamplePrefix: cfg.S3.RawSamplePrefix, All: g.CaptureRaw == "all", Sample: g.RawSample, Versions: parse.VersionOf})
+			SamplePrefix: cfg.S3.RawSamplePrefix, All: g.CaptureRaw == "all", Sample: g.RawSample, Versions: parse.VersionOf,
+			Clean: deps.Emit.CleanRaw})
 		gql.Raw = sink
 		c.Components = append(c.Components, func(ctx context.Context) error { return sink.Run(ctx, time.Minute) })
 	}
