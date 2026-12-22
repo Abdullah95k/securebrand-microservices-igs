@@ -17,6 +17,8 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	coveragev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/coverage/v1"
+
 	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
 	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
 	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
@@ -139,12 +141,7 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 		return nil // already terminal
 	}
 	if userPK == nil {
-		// A profile first read by this job.
-		var pk int64
-		if name, ok := strings.CutPrefix(ref, "u:"); ok &&
-			f.DB.QueryRow(ctx, `SELECT user_pk FROM profiles WHERE lower(username) = lower($1)`, name).Scan(&pk) == nil {
-			userPK = &pk
-		}
+		userPK = profilePK(ctx, f.DB, ref)
 	}
 	st, err := f.Jobs.Status(ctx, id)
 	if err != nil {
@@ -154,7 +151,7 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	comp, err := f.completeness(ctx, posts, st.Counters)
+	comp, err := completeness(ctx, f.DB, posts, st.Counters)
 	if err != nil {
 		return err
 	}
@@ -210,9 +207,25 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if err := publishEnd(ctx, f.Producer, id, kind, final, ref, userPK, created, now, c, comp, nil); err != nil {
+		return err
+	}
+	metrics.Jobs.WithLabelValues(final, topics.LaneName(igstaskv1.Lane(lane))).Inc()
+	_ = f.Jobs.Expire(ctx, id, 24*time.Hour)
+	slog.Info("igs job finished", "job", id, "status", final, "posts", c["posts"], "comments", c["comments"],
+		"reels", c["reels"], "complete", comp.PostsComplete, "truncated", comp.PostsTruncated)
+	return nil
+}
+
+// publishEnd publishes a finished job's events: ig.job.v1 and the contract's
+// coverage of the same job (REQ-019 item 4.2). stalled is why the reaper
+// ended it; nil for a job that ran to its end. Both event IDs come from the
+// job and its outcome, so sending them again repeats the same events.
+func publishEnd(ctx context.Context, p *kafka.Producer, id, kind, final, ref string, userPK *int64, created, finished time.Time,
+	c map[string]int64, comp Completeness, stalled *coveragev1.Reason) error {
 	ev := &commonv1.JobEvent{
 		EventId: id + ":" + final, Platform: commonv1.Platform_PLATFORM_INSTAGRAM, JobId: id, Status: jobStatus(final),
-		Kind: kind, SubjectRef: ref, CreatedAt: timestamppb.New(created), FinishedAt: timestamppb.New(now), Counters: c,
+		Kind: kind, SubjectRef: ref, CreatedAt: timestamppb.New(created), FinishedAt: timestamppb.New(finished), Counters: c,
 		Completeness: &commonv1.Completeness{Posts: comp.Posts, PostsComplete: comp.PostsComplete, PostsTruncated: comp.PostsTruncated,
 			MedianRatio: comp.MedianRatio, MinRatio: comp.MinRatio, CommentsReported: comp.CommentsReported,
 			CommentsCollected: comp.CommentsCollected},
@@ -220,22 +233,31 @@ func (f *Finalizer) Finalize(ctx context.Context, id string) error {
 	if userPK != nil {
 		ev.SubjectId = *userPK
 	}
-	b := f.Producer.NewBatch()
+	cov := jobCoverage(id, kind, final, ref, userPK, created, finished, c, ev.Completeness)
+	if stalled != nil {
+		ev.Errors = []string{stalled.Detail}
+		cov.Reasons = append(cov.Reasons, stalled)
+	}
+	b := p.NewBatch()
 	if err := b.AddProto(ctx, topics.Job, id, ev); err != nil {
 		return err
 	}
-	// The contract's coverage of the same job (REQ-019 item 4.2).
-	cov := jobCoverage(id, kind, final, ref, userPK, created, now, c, ev.Completeness)
 	if err := b.AddProto(ctx, topics.CollectionCoverage, id, cov, normalize.Headers(cov)...); err != nil {
 		return err
 	}
-	if err := b.Wait(ctx); err != nil {
-		return err
+	return b.Wait(ctx)
+}
+
+// profilePK is the account a job asked for by username resolved to, when the
+// profile was first read by that job; nil when it isn't stored.
+func profilePK(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, ref string) *int64 {
+	var pk int64
+	if name, ok := strings.CutPrefix(ref, "u:"); ok &&
+		db.QueryRow(ctx, `SELECT user_pk FROM profiles WHERE lower(username) = lower($1)`, name).Scan(&pk) == nil {
+		return &pk
 	}
-	metrics.Jobs.WithLabelValues(final, topics.LaneName(igstaskv1.Lane(lane))).Inc()
-	_ = f.Jobs.Expire(ctx, id, 24*time.Hour)
-	slog.Info("igs job finished", "job", id, "status", final, "posts", c["posts"], "comments", c["comments"],
-		"reels", c["reels"], "complete", comp.PostsComplete, "truncated", comp.PostsTruncated)
 	return nil
 }
 
@@ -256,7 +278,7 @@ type Completeness struct {
 	CommentsCollected int64   `json:"comments_collected"`
 }
 
-func (f *Finalizer) completeness(ctx context.Context, posts []jobs.PostState, c map[string]int64) (Completeness, error) {
+func completeness(ctx context.Context, db *pgxpool.Pool, posts []jobs.PostState, c map[string]int64) (Completeness, error) {
 	var comp Completeness
 	var pks []int64
 	for _, p := range posts {
@@ -277,7 +299,7 @@ func (f *Finalizer) completeness(ctx context.Context, posts []jobs.PostState, c 
 	if len(pks) == 0 {
 		return comp, nil
 	}
-	rows, err := f.DB.Query(ctx, `SELECT coalesce(p.comment_count, 0),
+	rows, err := db.Query(ctx, `SELECT coalesce(p.comment_count, 0),
 			(SELECT count(*) FROM comments c WHERE c.taken_at = p.taken_at AND c.media_pk = p.media_pk AND c.depth = 0)
 		FROM posts p JOIN post_index i ON i.media_pk = p.media_pk AND i.taken_at = p.taken_at WHERE i.media_pk = ANY($1)`, pks)
 	if err != nil {

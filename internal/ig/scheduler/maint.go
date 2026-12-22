@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -10,8 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	coveragev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/coverage/v1"
+
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/jobs"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/store"
 )
 
@@ -60,12 +65,18 @@ func (m *Maintenance) Tick(ctx context.Context) error {
 
 // Reaper ends jobs that stopped making progress: partial when tasks are
 // still pending without activity, failed when their accounting state is
-// gone.
+// gone. Like the finalizer, it publishes each one's ig.job.v1 and
+// collection.coverage.v1.
 type Reaper struct {
-	DB    *pgxpool.Pool // schema ig
-	Jobs  *jobs.Tracker
-	After time.Duration
+	DB       *pgxpool.Pool // schema ig
+	Jobs     *jobs.Tracker
+	Producer *kafka.Producer
+	After    time.Duration
 }
+
+// reapPublishTimeout bounds the wait for a reaped job's events: the
+// producer itself retries for as long as the broker is away.
+const reapPublishTimeout = 30 * time.Second
 
 // Tick reaps stalled jobs.
 func (r *Reaper) Tick(ctx context.Context) error {
@@ -92,12 +103,57 @@ func (r *Reaper) Tick(ctx context.Context) error {
 		default:
 			continue
 		}
-		eb, _ := json.Marshal(map[string]any{"message": reason, "pending_tasks": st.Pending})
-		cb, _ := json.Marshal(st.Counters)
-		if _, err := r.DB.Exec(ctx, `UPDATE jobs SET status = $2, error = $3, counters = $4, finished_at = now()
-			WHERE job_id = $1 AND status IN ('running','cancelling')`, id, final, eb, cb); err != nil {
+		// A send that fails would fail for the rest too: they wait for the
+		// next tick.
+		if err := r.end(ctx, id, final, reason, st); err != nil {
+			return fmt.Errorf("reap job %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// end closes one job and publishes its events in the same transaction: when
+// the send fails, or the scheduler stops meanwhile, the job stays open and
+// the next tick ends it again, with the same event IDs.
+func (r *Reaper) end(ctx context.Context, id uuid.UUID, final, reason string, st jobs.Status) error {
+	posts, err := r.Jobs.Posts(ctx, id.String())
+	if err != nil {
+		return err
+	}
+	comp, err := completeness(ctx, r.DB, posts, st.Counters)
+	if err != nil {
+		return err
+	}
+	eb, _ := json.Marshal(map[string]any{"message": reason, "pending_tasks": st.Pending})
+	cb, _ := json.Marshal(st.Counters)
+	now := time.Now().UTC()
+	ended := false
+	err = pgx.BeginFunc(ctx, r.DB, func(tx pgx.Tx) error {
+		var kind, ref string
+		var userPK *int64
+		var created time.Time
+		err := tx.QueryRow(ctx, `UPDATE jobs SET status = $2, error = $3, counters = $4, finished_at = $5
+			WHERE job_id = $1 AND status IN ('running','cancelling') RETURNING kind, profile_ref, user_pk, created_at`,
+			id, final, eb, cb, now).Scan(&kind, &ref, &userPK, &created)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // ended meanwhile, by the finalizer or a cancellation
+		}
+		if err != nil {
 			return err
 		}
+		if userPK == nil {
+			userPK = profilePK(ctx, tx, ref)
+		}
+		pctx, cancel := context.WithTimeout(ctx, reapPublishTimeout)
+		defer cancel()
+		ended = true
+		return publishEnd(pctx, r.Producer, id.String(), kind, final, ref, userPK, created, now, st.Counters, comp,
+			&coveragev1.Reason{Class: "stalled", Count: max(st.Pending, 1), Detail: reason})
+	})
+	if err != nil {
+		return err
+	}
+	if ended {
 		slog.Warn("igs reaper: job ended", "job", id, "status", final, "reason", reason)
 	}
 	return nil

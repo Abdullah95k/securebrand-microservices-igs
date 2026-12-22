@@ -454,7 +454,7 @@ Are any logged?
   - A task retries through the 30 s and 5 min retry topics, at most 5 times (`max_attempts`) and 50 times in all across yields (`max_total_attempts`). Then it goes to `igs.task.dlq`.
   - Persister failures go to `igs.persist.dlq`.
   - `igsctl dlq replay` re-queues tasks under new IDs that rejoin their running job.
-- **Stuck jobs.** The reaper ends jobs with no progress for 30 min (`scheduler.reaper_after`) and cancels their remaining tasks.
+- **Stuck jobs.** The reaper ends jobs with no progress for 30 min (`scheduler.reaper_after`) and cancels their remaining tasks. Each one is published on `ig.job.v1` and `collection.coverage.v1` (reason class `stalled`); if the send fails, the job stays open and the next tick ends it.
 - **Circuit breakers:**
   - per proxy bucket (`tier|host:port`, or the /24 for static IPs);
   - per GraphQL query.

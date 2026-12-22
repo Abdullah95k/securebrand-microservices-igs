@@ -82,7 +82,7 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 	disp := &dispatch.Dispatcher{DB: db, Jobs: tracker, Producer: producer}
 	planner := &scheduler.Planner{DB: db, Dispatch: disp, Cfg: cfg, Redis: rdb}
 	fin := &scheduler.Finalizer{DB: db, Jobs: tracker, Producer: producer, Cfg: cfg, Timeout: cfg.Scheduler.FinalizeTimeout}
-	reaper := &scheduler.Reaper{DB: db, Jobs: tracker, After: cfg.Scheduler.ReaperAfter}
+	reaper := &scheduler.Reaper{DB: db, Jobs: tracker, Producer: producer, After: cfg.Scheduler.ReaperAfter}
 	maint := &scheduler.Maintenance{DB: db, Cfg: cfg}
 	tierer := &scheduler.Tierer{DB: db, Cfg: cfg}
 	lag := &scheduler.LagGauges{Admin: kadm.NewClient(producer.Client()), Prefix: cfg.Kafka.TopicPrefix}

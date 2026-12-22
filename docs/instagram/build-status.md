@@ -477,4 +477,5 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - No longer published on `ig.erasure.v1`.
     - Reads `lifecycle.erasure.v1` (contracts v1.8.0; group `igs-erasure`; switch `ig.erasure.intake`, on). Each request for an `ig` account becomes one erasure request with the record's replacement id; a replay adds nothing. Counted in `igs_erasure_in_total{result}`.
     - Merged in #153 (`818e2d0`); pinned by the platform. `ig.erasure.mode` stays `record` until the platform switches every service.
-    - Fix: `content.media.ready.v1` named an erased person's media by the negative stand-in (`ig:account:-…`). It now carries their replacement id. The media role reads `suppression` for it.
+    - Fix: `content.media.ready.v1` named an erased person's media by the negative stand-in (`ig:account:-…`). It now carries their replacement id. The media role reads `suppression` for it. Merged in #154 (`48a3e67`); pinned.
+  - **Stuck jobs are published too (22 Dec, asked by the platform for the portal's job counts).** The reaper closed a stuck job in the database only. It now also publishes `ig.job.v1` (with `errors`) and `collection.coverage.v1` (reason class `stalled`: "stalled with pending tasks" or "job state lost"), as the finalizer does. The job closes only once both are sent; otherwise it stays open for the next tick.

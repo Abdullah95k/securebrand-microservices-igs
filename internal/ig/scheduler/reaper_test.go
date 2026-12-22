@@ -1,0 +1,150 @@
+package scheduler
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/proto"
+
+	coveragev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/coverage/v1"
+
+	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/jobs"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/testenv"
+)
+
+// A job the reaper ends appears once on ig.job.v1 and once on
+// collection.coverage.v1, with class "stalled" and why. While the events
+// can't be sent the job stays open, and the next tick ends it.
+func TestReaperPublishes(t *testing.T) {
+	brokers := testenv.Kafka(t)
+	db := testenv.PostgresIG(t)
+	tracker := jobs.New(testenv.Redis(t))
+	ctx := context.Background()
+	cfg := kafka.ClientConfig{Brokers: brokers, ClientID: "reaper-test", TopicPrefix: testenv.TopicPrefix()}
+	producer := func() *kafka.Producer {
+		p, err := kafka.NewProducer(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stalled, lost, fresh := uuid.New(), uuid.New(), uuid.New()
+	for id, age := range map[uuid.UUID]string{stalled: "1 hour", lost: "1 hour", fresh: "-1 hour"} {
+		if _, err := db.Exec(ctx, `INSERT INTO jobs (job_id, kind, lane, mode, profile_ref, user_pk, params, status, created_at)
+			VALUES ($1, 'scheduled', 1, 'incremental', 'id:42', 42, '{}', 'running', now() - $2::text::interval)`, id, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two tasks, one done; then no activity for longer than After.
+	if err := tracker.Spawn(ctx, stalled.String(), "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tracker.Done(ctx, stalled.String(), "a", map[string]int64{"posts": 3, "blocked": 2}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2100 * time.Millisecond) // the tracker keeps whole seconds
+	statuses := func() map[uuid.UUID]string {
+		out := map[uuid.UUID]string{}
+		for _, id := range []uuid.UUID{stalled, lost, fresh} {
+			var s string
+			if err := db.QueryRow(ctx, `SELECT status FROM jobs WHERE job_id = $1`, id).Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			out[id] = s
+		}
+		return out
+	}
+
+	broken := producer()
+	broken.Close()
+	r := &Reaper{DB: db, Jobs: tracker, Producer: broken, After: time.Second}
+	if err := r.Tick(ctx); err == nil {
+		t.Error("a failed send gave no error")
+	}
+	for id, s := range statuses() {
+		if s != "running" {
+			t.Errorf("job %s is %s after a failed send, want still running", id, s)
+		}
+	}
+
+	good := producer()
+	defer good.Close()
+	r.Producer = good
+	for range 2 { // the second tick finds nothing left to end
+		if err := r.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := statuses(); s[stalled] != "partial" || s[lost] != "failed" || s[fresh] != "running" {
+		t.Errorf("statuses %v", s)
+	}
+
+	cov, evs := map[string]*coveragev1.JobCoverage{}, map[string]*commonv1.JobEvent{}
+	n := 0
+	cl, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+		kgo.ConsumeTopics(good.Topic(topics.Job), good.Topic(topics.CollectionCoverage)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	for {
+		pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		fs := cl.PollFetches(pctx)
+		cancel()
+		if fs.NumRecords() == 0 {
+			break
+		}
+		fs.EachRecord(func(rec *kgo.Record) {
+			n++
+			if rec.Topic == good.Topic(topics.Job) {
+				m := &commonv1.JobEvent{}
+				if err := proto.Unmarshal(rec.Value, m); err != nil {
+					t.Error(err)
+				}
+				evs[string(rec.Key)] = m
+				return
+			}
+			m := &coveragev1.JobCoverage{}
+			if err := proto.Unmarshal(rec.Value, m); err != nil {
+				t.Error(err)
+			}
+			cov[string(rec.Key)] = m
+		})
+	}
+	if n != 4 {
+		t.Errorf("%d records, want each job once on each topic", n)
+	}
+	for id, want := range map[uuid.UUID]struct {
+		status coveragev1.JobStatus
+		detail string
+	}{
+		stalled: {coveragev1.JobStatus_JOB_STATUS_PARTIAL, "stalled with pending tasks"},
+		lost:    {coveragev1.JobStatus_JOB_STATUS_FAILED, "job state lost"},
+	} {
+		c, e := cov[id.String()], evs[id.String()]
+		if c == nil || e == nil {
+			t.Fatalf("job %s: coverage %v, event %v", id, c, e)
+		}
+		last := &coveragev1.Reason{}
+		if len(c.Reasons) > 0 {
+			last = c.Reasons[len(c.Reasons)-1]
+		}
+		if c.JobId != id.String() || c.JobCount != 1 || c.Status != want.status || c.SubjectId != "ig:account:42" ||
+			c.Kind != coveragev1.JobKind_JOB_KIND_SCHEDULED || c.FinishedAt == nil ||
+			last.Class != "stalled" || last.Count != 1 || last.Detail != want.detail {
+			t.Errorf("coverage %+v", c)
+		}
+		if e.JobId != id.String() || e.SubjectId != 42 || len(e.Errors) != 1 || e.Errors[0] != want.detail || e.FinishedAt == nil {
+			t.Errorf("event %+v", e)
+		}
+	}
+	if c := cov[stalled.String()]; c.Counters["posts"] != 3 || len(c.Reasons) != 2 || c.Reasons[0].Class != "rate_limited" {
+		t.Errorf("what the stalled job did collect: %+v", c)
+	}
+}
