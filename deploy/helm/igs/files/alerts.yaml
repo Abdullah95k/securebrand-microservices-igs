@@ -465,8 +465,9 @@ groups:
           summary: "An erasure request keeps failing"
           description: >-
             The request's error is in the API (GET /v1/erasure-requests/{id})
-            and in the scheduler's log. Nothing is lost: it goes on where it
-            stopped once the cause is gone.
+            and in the scheduler's log (for the raw sweep, only there).
+            Nothing is lost: it goes on where it stopped once the cause is
+            gone.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#erasure-requests
       - alert: IgsIgNoData
         # REQ-008 fix 19 (F3): nothing stored for one full long-tail

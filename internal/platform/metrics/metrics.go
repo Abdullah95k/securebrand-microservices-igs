@@ -186,6 +186,9 @@ var (
 	// ErasureOut counts what the eraser did with the requests it applies:
 	// done, nothing_held, refused, or failed (a try; it is tried again).
 	ErasureOut = counterVec("erasure_out_total", "Erasure requests carried out, by result (done, nothing_held, refused; failed: a try that is repeated).", "result")
+	// RawSweepObjects counts the raw files the sweep for erased people
+	// read: unchanged, rewritten, or unreadable (left as it is).
+	RawSweepObjects = counterVec("raw_sweep_objects_total", "Raw files read by the sweep for erased people, by result.", "result")
 	// DiscoveryCandidatesIn counts the candidates other collectors sent for
 	// Instagram (discovery.candidate.v1), by result: added, known, invalid,
 	// undecodable.

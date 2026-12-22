@@ -66,6 +66,9 @@ type Options struct {
 	// Versions gives a parser's version (parse.VersionOf), stamped on
 	// each line; nil or 0 when the parser is unknown.
 	Versions func(parser string) int
+	// Clean takes erased people out of a line just before its upload (nil:
+	// lines are kept as they are).
+	Clean func(line []byte) []byte
 	// MaxBacklog bounds the bytes held for upload, open objects and failed
 	// uploads together (DefaultMaxBacklog when 0).
 	MaxBacklog int
@@ -117,6 +120,9 @@ type Line struct {
 	Vars          map[string]any  `json:"vars,omitempty"`
 	Body          json.RawMessage `json:"body,omitempty"`
 	Text          string          `json:"text,omitempty"`
+	// Erased: an erased person was taken out of the answer, or the answer
+	// dropped because of them.
+	Erased bool `json:"erased,omitempty"`
 }
 
 // Capture keeps the response if it is a failure, in the sample, or any OK
@@ -237,7 +243,14 @@ func (s *Sink) flushKey(ctx context.Context, key string) {
 func (s *Sink) upload(ctx context.Context, bt *batch) {
 	var out bytes.Buffer
 	enc, _ := zstd.NewWriter(&out, zstd.WithEncoderLevel(zstd.SpeedDefault))
-	_, _ = enc.Write(bt.buf.Bytes())
+	if s.o.Clean == nil {
+		_, _ = enc.Write(bt.buf.Bytes())
+	} else {
+		for line := range bytes.Lines(bt.buf.Bytes()) {
+			_, _ = enc.Write(s.o.Clean(bytes.TrimSuffix(line, []byte("\n"))))
+			_, _ = enc.Write([]byte("\n"))
+		}
+	}
 	_ = enc.Close()
 	_, err := s.s3.PutObject(ctx, s.bucket, bt.obj, &out, int64(out.Len()), minio.PutObjectOptions{ContentType: "application/zstd"})
 	s.mu.Lock()

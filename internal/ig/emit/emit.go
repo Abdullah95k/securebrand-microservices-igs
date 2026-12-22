@@ -22,6 +22,7 @@ import (
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
 	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/rawclean"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/buildinfo"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
@@ -158,6 +159,19 @@ func (e *Emitter) CommentDeleted(ctx context.Context, b *kafka.Batch, src Source
 func (e *Emitter) Erased(userPk int64) bool {
 	_, ok := e.erasure(userPk)
 	return ok || e.Suppression.PageSuppressed(userPk)
+}
+
+// CleanRaw takes erased people out of a raw answer before it is kept
+// (D-098).
+func (e *Emitter) CleanRaw(line []byte) []byte {
+	if !e.Suppression.Any() {
+		return line
+	}
+	line, _ = rawclean.Who{ID: func(pk int64) (string, bool) {
+		x, ok := e.erasure(pk)
+		return x.Replacement, ok
+	}}.Line(line)
+	return line
 }
 
 // replaceErased puts an erased person's replacement id where the post names
