@@ -206,7 +206,7 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 	}
 	if g.Discovery.Enabled && db != nil {
 		deps.Discovery = discovery.NewCollector(db, g.Discovery, g.Privacy.PIIMode == "full")
-		deps.Discovery.Suppressed = supp.PageSuppressed
+		deps.Discovery.Suppressed = deps.Emit.Erased
 		c.Components = append(c.Components, deps.Discovery.Run, func(ctx context.Context) error {
 			return keywords.Watch(ctx, db, discovery.KeywordsRefresh, discovery.UseKeywords)
 		})

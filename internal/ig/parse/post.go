@@ -204,6 +204,12 @@ func post(m gjson.Result, base string, rep *walk.Report) (*igv1.Post, []*igv1.Me
 		p.Music = &igv1.Music{
 			Title: snd.Get("original_audio_title").String(), Artist: snd.Get("ig_artist.username").String(),
 			AudioId: walk.First(snd, "audio_asset_id", "audio_id").String(), OriginalAudio: true,
+			ArtistPk: walk.Int64(walk.First(snd, "ig_artist.pk", "ig_artist.id")),
+		}
+		// A user's id is the pk here, but elsewhere it can be the
+		// 17-digit Graph API id (17841…), which names no account of ours.
+		if p.Music.ArtistPk >= 1e16 {
+			p.Music.ArtistPk = 0
 		}
 	}
 	for _, t := range m.Get("related_topic_pills").Array() {

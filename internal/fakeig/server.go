@@ -902,8 +902,8 @@ func mediaJSON(post *Post, detail bool, cdn string) map[string]any {
 			m["ai_label_info"] = map[string]any{"attribution_label_text": post.AILabel}
 		}
 		if post.MediaType == 2 {
-			m["clips_metadata"] = map[string]any{"music_info": nil, "original_sound_info": map[string]any{"audio_asset_id": "1",
-				"original_audio_title": "Original audio", "ig_artist": map[string]any{"username": post.Owner.Username, "id": post.Owner.ID}}}
+			m["clips_metadata"] = map[string]any{"music_info": nil, "original_sound_info": map[string]any{"audio_asset_id": fmt.Sprintf("9%d", post.PK),
+				"original_audio_title": "Original audio", "ig_artist": map[string]any{"username": post.Owner.Username, "id": str(post.Owner.PK)}}}
 			m["video_dash_manifest"] = fmt.Sprintf(`<?xml version="1.0"?><MPD mediaPresentationDuration="PT%gS"></MPD>`, post.DurationS)
 			m["video_versions"] = []any{map[string]any{"type": 101, "url": cdn + "/o1/v/t16/" + cdnFile(post.Code) + "_n.mp4?oe=" + cdnExpiry()}}
 		}

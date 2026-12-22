@@ -183,6 +183,9 @@ var (
 	// added (a new erasure request), known (taken before), other (another
 	// platform, or a person), invalid, undecodable.
 	ErasureIn = counterVec("erasure_in_total", "lifecycle.erasure.v1 records, by result (added, known, other, invalid, undecodable).", "result")
+	// ErasureOut counts what the eraser did with the requests it applies:
+	// done, nothing_held, refused, or failed (a try; it is tried again).
+	ErasureOut = counterVec("erasure_out_total", "Erasure requests carried out, by result (done, nothing_held, refused; failed: a try that is repeated).", "result")
 	// DiscoveryCandidatesIn counts the candidates other collectors sent for
 	// Instagram (discovery.candidate.v1), by result: added, known, invalid,
 	// undecodable.

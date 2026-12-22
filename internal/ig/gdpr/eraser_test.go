@@ -2,8 +2,12 @@ package gdpr
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 
@@ -46,15 +50,16 @@ func TestEraseRecordApplyReplay(t *testing.T) {
 		}
 		return v
 	}
-	stats, err := e.Erase(ctx, x, false)
-	if err != nil || stats["posts_owned"] != 1 || stats["profiles"] != 1 || stats["applied"] != 0 {
-		t.Fatalf("record: %v %v", stats, err)
+	var r request
+	if err := e.change(ctx, &r, x, false); err != nil || r.stats["posts_owned"] != 1 || r.stats["profiles"] != 1 || r.stats["applied"] != 0 ||
+		r.progress != nil {
+		t.Fatalf("record: %+v %v", r, err)
 	}
 	if n(`SELECT count(*) FROM profiles`)+n(`SELECT count(*) FROM suppression`) != 1 {
 		t.Fatal("record mode changed something")
 	}
-	if _, err := e.Erase(ctx, x, true); err != nil {
-		t.Fatal(err)
+	if err := e.change(ctx, &r, x, true); err != nil || !r.progress.Held {
+		t.Fatalf("apply: %+v %v", r, err)
 	}
 	stand := suppress.StandPK(x.Replacement)
 	checks := map[string]int64{
@@ -78,9 +83,9 @@ func TestEraseRecordApplyReplay(t *testing.T) {
 	// A replay (another replacement id offered) changes nothing more.
 	x2 := x
 	x2.Replacement = "ig:account:erased:second"
-	stats, err = e.Erase(ctx, x2, true)
-	if err != nil || stats["posts_owned"] != 0 || stats["comments_by_them"] != 0 {
-		t.Fatalf("replay: %v %v", stats, err)
+	r = request{}
+	if err := e.change(ctx, &r, x2, true); err != nil || r.stats["posts_owned"] != 0 || r.stats["comments_by_them"] != 0 {
+		t.Fatalf("replay: %+v %v", r, err)
 	}
 	var repl string
 	if err := db.QueryRow(ctx, `SELECT replacement_id FROM suppression`).Scan(&repl); err != nil || repl != x.Replacement {
@@ -93,8 +98,9 @@ func TestEraseRecordApplyReplay(t *testing.T) {
 func TestRepublishedRecords(t *testing.T) {
 	er := suppress.Erased{Replacement: "ig:account:erased:abc", Stand: suppress.StandPK("ig:account:erased:abc")}
 	now := time.Now()
-	p := postRecord(envelope(normalize.KindPost, "post", 100, now), er.Stand, er.Replacement, "C1", &now,
-		[]byte(`[{"user_pk":"8","username":"kept"},{"user_pk":"-5","erased_id":"ig:account:erased:abc"}]`), nil, er)
+	p := postRecord(envelope(normalize.KindPost, "post", "100", now), er.Stand, er.Replacement, "C1", &now,
+		[]byte(`[{"user_pk":"8","username":"kept"},{"user_pk":"-5","erased_id":"ig:account:erased:abc"}]`), nil,
+		[]byte(`{"audio_id":"900","original_audio":true,"artist_pk":"-5","artist_erased_id":"ig:account:erased:abc"}`), er)
 	if err := conformance.Post(p, conformance.Options{Production: true}); err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -102,11 +108,82 @@ func TestRepublishedRecords(t *testing.T) {
 		p.GetTagged()[1].GetId() != er.Replacement || p.GetTagged()[0].GetHandle() != "kept" {
 		t.Fatalf("post %v", p)
 	}
-	c := commentRecord(envelope(normalize.KindComment, "comment", 1, now), 101, "ig:account:8", true, &now, er)
+	if a := p.GetAudio(); a.GetAudioId() != "ig:audio:900" || a.GetAuthorId() != er.Replacement || !a.GetOriginal() || a.GetArtist()+a.GetTitle() != "" {
+		t.Fatalf("their sound on the post %v", a)
+	}
+	// Another's sound is left out: the partial record doesn't change it.
+	if q := postRecord(envelope(normalize.KindPost, "post", "100", now), 8, "ig:account:8", "C1", &now, nil, nil,
+		[]byte(`{"title":"Song","artist":"Band","audio_id":"1"}`), er); q.Audio != nil {
+		t.Fatalf("another's sound %v", q.Audio)
+	}
+	a := soundRecord("900", now, er)
+	if err := conformance.Envelope(a.Envelope, "audio", conformance.Options{Production: true}).Err(); err != nil {
+		t.Fatalf("sound: %v", err)
+	}
+	if a.Envelope.Partial || a.Envelope.Id != "ig:audio:900" || a.Author.GetId() != er.Replacement || a.Artist+a.Title != "" || !a.GetOriginal() {
+		t.Fatalf("sound %v", a)
+	}
+	c := commentRecord(envelope(normalize.KindComment, "comment", "1", now), 101, "ig:account:8", true, &now, er)
 	if err := conformance.Comment(c, conformance.Options{Production: true}); err != nil {
 		t.Fatalf("comment: %v", err)
 	}
 	if c.GetAuthor().GetAccount().GetId() != er.Replacement || c.GetText() != nil {
 		t.Fatalf("comment %v", c)
+	}
+}
+
+// An erased person's original sounds lose their name in every post that
+// uses them: by the maker's ID, and in rows from before it was kept by a
+// username igs knew, or by the sound's ID. Other sounds keep theirs.
+func TestEraseSounds(t *testing.T) {
+	db := testenv.PostgresIG(t)
+	ctx := context.Background()
+	if _, err := store.IGLayout.EnsurePartitions(ctx, db, time.Now(), store.PartitionWindow{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO profiles (user_pk, username, author_key) VALUES (7, 'gone', '\x01')`,
+		`INSERT INTO profile_snapshots (user_pk, captured_at, username) VALUES (7, now(), 'gone_before')`,
+		`INSERT INTO posts (media_pk, owner_pk, taken_at, shortcode, media_type, content_hash, first_seen_at, last_seen_at, music)
+			SELECT v.pk, v.owner, now(), 'C' || v.pk, 2, '\x00', now(), now(), v.music::jsonb FROM (VALUES
+			(1, 7, '{"title":"gone - Original audio","artist":"gone","audio_id":"900","original_audio":true,"artist_pk":"7"}'),
+			(2, 8, '{"title":"gone - Original audio","artist":"Gone","audio_id":"900","original_audio":true}'),
+			(3, 8, '{"title":"Original audio","artist":"gone_before","audio_id":"901","original_audio":true}'),
+			(4, 8, '{"title":"Original audio","artist":"a_name_igs_never_knew","audio_id":"901","original_audio":true}'),
+			(5, 7, '{"title":"Original audio","artist":"kept","audio_id":"902","original_audio":true,"artist_pk":"8"}'),
+			(6, 7, '{"title":"gone","artist":"gone","audio_id":"903"}'),
+			(7, 8, '{"title":"Original audio","artist":"gone","audio_id":"904","original_audio":true,"artist_pk":"9"}'),
+			(8, 8, NULL)) v(pk, owner, music)`,
+	} {
+		if _, err := db.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	e := &Eraser{DB: db, HMACKey: []byte("k")}
+	x := Erasure{UserPK: 7, Replacement: "ig:account:erased:abc"}
+	var r request
+	if err := e.change(ctx, &r, x, true); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.progress.Posts, []int64{1, 2, 3, 4, 5, 6}) || !slices.Equal(r.progress.Sounds, []string{"900", "901"}) ||
+		r.stats["posts_with_their_sound"] != 4 {
+		t.Fatalf("touched %+v, stats %v", r.progress, r.stats)
+	}
+	rows, err := db.Query(ctx, `SELECT media_pk FROM posts WHERE music->>'artist_erased_id' = $1 AND music->>'artist_pk' = $2
+		AND NOT music ? 'artist' AND NOT music ? 'title' AND music ? 'audio_id' ORDER BY 1`, x.Replacement, strconv.FormatInt(suppress.StandPK(x.Replacement), 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil || !slices.Equal(got, []int64{1, 2, 3, 4}) {
+		t.Fatalf("cleared %v %v, want 1 to 4", got, err)
+	}
+	var kept int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM posts WHERE media_pk IN (5, 6, 7) AND music->>'artist' <> '' AND music->>'title' <> ''`).
+		Scan(&kept); err != nil || kept != 3 {
+		t.Fatalf("%d other sounds kept, want 3 (%v)", kept, err)
+	}
+	// Again: nothing more to change.
+	if err := e.change(ctx, &r, x, true); err != nil || len(r.progress.Sounds) != 0 || r.stats["posts_with_their_sound"] != 4 {
+		t.Fatalf("again: %+v %v %v", r.progress, r.stats, err)
 	}
 }

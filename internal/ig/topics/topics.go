@@ -59,6 +59,8 @@ const (
 	// Erasure requests (compacted, keyed by the subject; contracts v1.8.0,
 	// D-098), which igs consumes for platform ig.
 	LifecycleErasure = "lifecycle.erasure.v1"
+	// igs's answer to each (compacted, keyed "<request id>:igs"; v1.15.0).
+	LifecycleErasureOutcomes = "lifecycle.erasure_outcomes.v1"
 )
 
 // Content lists the content topics igs publishes or reads (REQ-019

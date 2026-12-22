@@ -24,8 +24,20 @@ func TestErasedReplaced(t *testing.T) {
 
 	p := &igv1.Post{OwnerPk: 7, OwnerUsername: "gone", OwnerFullName: "Gone", OwnerIsVerified: proto.Bool(true),
 		Usertags:  []*igv1.UserTag{{UserPk: 7, Username: "gone", FullName: "Gone"}, {UserPk: 6, Username: "old"}, {UserPk: 8, Username: "kept"}},
-		Coauthors: []*igv1.Coauthor{{UserPk: 7, Username: "gone"}, {UserPk: 9, Username: "co"}}}
+		Coauthors: []*igv1.Coauthor{{UserPk: 7, Username: "gone"}, {UserPk: 9, Username: "co"}},
+		Music:     &igv1.Music{Title: "gone - Original audio", Artist: "gone", AudioId: "900", OriginalAudio: true, ArtistPk: 7}}
 	e.replaceErased(p)
+	if m := p.Music; m.Title != "" || m.Artist != "" || m.ArtistPk != x.Stand || m.ArtistErasedId != repl || m.AudioId != "900" {
+		t.Fatalf("their sound %v", m)
+	}
+	for _, m := range []*igv1.Music{{Title: "Song", Artist: "Band", AudioId: "1"}, {Title: "Original audio", Artist: "kept", OriginalAudio: true, ArtistPk: 8}} {
+		if e.replaceErased(&igv1.Post{OwnerPk: 7, Music: m}); m.Title == "" || m.Artist == "" {
+			t.Fatalf("another's sound lost its name: %v", m)
+		}
+	}
+	if !e.Erased(7) || !e.Erased(6) || e.Erased(8) || e.Erased(0) {
+		t.Fatal("Erased")
+	}
 	if p.OwnerPk != x.Stand || p.OwnerErasedId != repl || p.OwnerUsername != "" || p.OwnerFullName != "" || p.OwnerIsVerified != nil {
 		t.Fatalf("owner %v", p)
 	}

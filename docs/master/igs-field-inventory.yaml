@@ -660,7 +660,7 @@ entities:
     personal_data: true
     notes: 6% of post pages. A collaboration also shows in each co-author's reels tab.
   - name: music
-    meaning: title, artist, audio_id, original_audio
+    meaning: title, artist, audio_id, original_audio, artist_pk (an original sound's maker)
     type: object
     example: '{title: "Example Song", artist: "Example Artist", audio_id: "900000001", original_audio: false}'
     present: often
@@ -1648,7 +1648,7 @@ entities:
   notes: ''
   fields:
   - name: music
-    meaning: title, artist, audio_id, original_audio
+    meaning: title, artist, audio_id, original_audio, artist_pk (an original sound's maker)
     type: object
     example: '{title: "Example Song"}'
     present: often

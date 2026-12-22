@@ -154,10 +154,16 @@ func (e *Emitter) CommentDeleted(ctx context.Context, b *kafka.Batch, src Source
 	return b.AddProto(ctx, topics.Comment, key(c.MediaPk), d)
 }
 
+// Erased reports an erased account, by its pk.
+func (e *Emitter) Erased(userPk int64) bool {
+	_, ok := e.erasure(userPk)
+	return ok || e.Suppression.PageSuppressed(userPk)
+}
+
 // replaceErased puts an erased person's replacement id where the post names
-// them, as owner, tagged account or co-author, with none of their personal
-// fields (D-098). An erasure from before replacement ids drops them from
-// the tags and co-authors instead.
+// them, as owner, tagged account, co-author or its original sound's maker,
+// with none of their personal fields (D-098). An erasure from before
+// replacement ids drops them from the tags and co-authors instead.
 func (e *Emitter) replaceErased(p *igv1.Post) {
 	if x, ok := e.erasure(p.OwnerPk); ok && x.Replacement != "" {
 		p.OwnerPk, p.OwnerErasedId = x.Stand, x.Replacement
@@ -177,6 +183,11 @@ func (e *Emitter) replaceErased(p *igv1.Post) {
 		}
 		return ok && x.Replacement == ""
 	})
+	if m := p.Music; m.GetOriginalAudio() {
+		if x, ok := e.erasure(m.ArtistPk); ok {
+			m.Title, m.Artist, m.ArtistPk, m.ArtistErasedId = "", "", x.Stand, x.Replacement
+		}
+	}
 }
 
 // erasure returns userPk's replacement when the person is erased.

@@ -145,6 +145,7 @@ The data the owner wants in ClickHouse first. About **4 to 5 days**.
 - **3.3, `content.audio.v1`:**
   - One Audio per post sound that has an ID, keyed `ig:audio:<id>`, with title, artist, original or not, URL and status.
   - The post's `audio.audio_id` is that same ID.
+  - An original sound's maker is on both, by ID alone (`author.id`, `audio.author_id`; v1.15.0).
   - The contract has no Audio check yet, so the tests check its envelope with `conformance.Envelope` plus a lossless round trip, as tks does.
 - **3.2, highlight items as story posts:** waits for the owner's one real read-only check.
 - **Evidence:**

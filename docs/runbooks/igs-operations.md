@@ -761,9 +761,19 @@ A scheduled run is one profile task plus up to `ig.schedule.post_refresh_per_run
 
 Requests come from `lifecycle.erasure.v1` (platform `ig`, group `igs-erasure`, carrying the shared replacement id; switch `ig.erasure.intake`, counted in `igs_erasure_in_total{result}`) and from the admin API's `POST /v1/erasure-requests` (which picks its own replacement id). The scheduler's eraser carries each out within seconds, under the owner's D-098 (only personal data is deleted):
 - **Deleted:** what describes the person. That's their profile and its history, their profile pictures (files and rows), their commenter row, discovery's reads of them, the Facebook links from their bio and their schedule.
+- **Their original sounds:** the maker's name and the title (made from it) go from every post that uses the sound, by the maker's ID, or in rows from before 22 Dec by a username igs knew or the same sound ID. The sound's ID stays.
 - **Kept:** their posts, comments, media and metrics, with the text as written. They're kept under a replacement id (`ig:account:erased:<random>`) and, in igs's tables, a negative stand-in pk.
-- **Republished:** the affected posts and comments, as partial records with the replacement id and a higher version. Tombstones go out for the person's key on `content.account` and `content.account_snapshot`.
+- **Republished:** the affected posts and comments, as partial records with the replacement id and a higher version. Their original sounds go out as whole records without the name. Tombstones go out for the person's key on `content.account` and `content.account_snapshot`.
 - **Suppression:** the person's keyed hash is mapped to the replacement. Later crawls publish their content under it and never store their personal fields again.
-- **Mode:** `ig.erasure.mode` is `record` (the default: counts only, status `recorded`) or `apply` (status `done`). Recorded requests are applied once the mode is `apply`.
+- **Mode:** `ig.erasure.mode` is `record` (the default: counts only, status `recorded`) or `apply`. Recorded requests are applied once the mode is `apply`.
+- **Steps in `apply`:**
+  1. The rows change (status `applied`). What is still to send is stored with the change, so nothing is lost if a send fails.
+  2. The profile pictures' files are deleted and the records sent.
+  3. A second pass runs 11 minutes later (`crawler.suppression_refresh` + 10 minutes). It catches what crawlers wrote before they knew.
+  4. The answer goes out, and the request is `done` (or `refused`).
+- **Held for now:** while raw answers are kept (`s3.raw_bucket`) and nothing cleans them, a request stays `applied` and isn't answered, because the contract's `DONE` covers them too. It is passed over again once a day.
+- **Answers:** `lifecycle.erasure_outcomes.v1`, key `<request_id>:igs`, for requests from `lifecycle.erasure.v1` only. `DONE`; `NOTHING_HELD` (igs held nothing, and knows the person now all the same); or `REFUSED` with `INVALID` or `REPLACEMENT_TAKEN` (the replacement already stands for someone else). None is sent in `record`. A request id that names a subject, or none at all, can't be answered.
+- **A refused request** sent again with the same request id is taken again.
+- **Failures** are tried again every minute, with the error on the request. `igs_erasure_out_total{result}` counts `done`, `nothing_held`, `refused` and `failed` (one try). `IgsIgErasureFailing` fires when one stays stuck.
 
 `GET /v1/erasure-requests/{id}` shows the progress.

@@ -20,6 +20,7 @@ import (
 
 	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/suppress"
 )
 
 // Writer performs batched upserts. DB must be a pool on schema ig.
@@ -68,8 +69,9 @@ func (w *Writer) Write(ctx context.Context, b Batch) error {
 
 // Suppress drops what an erasure suppressed since it was published: every
 // entity of a suppressed profile, and the media of redacted comments; and
-// it redacts the comments of suppressed authors (brief §5 item 4: records
-// already in Kafka when an erasure runs must not write erased data back).
+// it puts the replacement id on the comments of erased authors (brief §5
+// item 4: records already in Kafka when an erasure runs must not write
+// erased data back; the eraser's second pass catches the rest).
 func (w *Writer) Suppress(ctx context.Context, b Batch) (Batch, error) {
 	profSet, authorSet := map[string]bool{}, map[string]bool{}
 	add := func(pk int64) {
@@ -105,21 +107,22 @@ func (w *Writer) Suppress(ctx context.Context, b Batch) (Batch, error) {
 	if len(profSet) == 0 && len(authorSet) == 0 {
 		return b, nil
 	}
-	rows, err := w.DB.Query(ctx, `SELECT subject_type, subject_key FROM suppression
+	rows, err := w.DB.Query(ctx, `SELECT subject_type, subject_key, coalesce(replacement_id, ''), coalesce(stand_pk, 0) FROM suppression
 		WHERE (subject_type IN ('profile', 'page') AND subject_key = ANY($1)) OR (subject_type = 'author' AND subject_key = ANY($2))`,
 		keys(profSet), keys(authorSet))
 	if err != nil {
 		return b, err
 	}
-	profiles, authors := map[int64]bool{}, map[string]bool{}
+	profiles, authors := map[int64]bool{}, map[string]suppress.Erased{}
 	for rows.Next() {
 		var typ, k string
-		if err := rows.Scan(&typ, &k); err != nil {
+		var x suppress.Erased
+		if err := rows.Scan(&typ, &k, &x.Replacement, &x.Stand); err != nil {
 			rows.Close()
 			return b, err
 		}
 		if typ == "author" {
-			authors[k] = true
+			authors[k] = x
 		} else {
 			pk, _ := strconv.ParseInt(k, 10, 64)
 			profiles[pk] = true
@@ -174,10 +177,17 @@ func (w *Writer) Suppress(ctx context.Context, b Batch) (Batch, error) {
 			drop("comment")
 			continue
 		}
-		if c.Author != nil && authors[hex.EncodeToString(c.Author.AuthorKey)] && !c.Redacted {
-			c.Author = &igv1.Author{AuthorKey: c.Author.AuthorKey}
-			c.Text, c.Redacted = "", true
-			metrics.PersistSuppressed.WithLabelValues("comment", "redacted").Inc()
+		if c.Author != nil && c.Author.ErasedId == "" && !c.Redacted {
+			// The comment keeps its text under their replacement id (D-098);
+			// an erasure from before replacement ids redacts it.
+			if x, ok := authors[hex.EncodeToString(c.Author.AuthorKey)]; ok && x.Replacement != "" {
+				c.Author = &igv1.Author{UserPk: x.Stand, AuthorKey: c.Author.AuthorKey, ErasedId: x.Replacement}
+				metrics.PersistSuppressed.WithLabelValues("comment", "replaced").Inc()
+			} else if ok {
+				c.Author = &igv1.Author{AuthorKey: c.Author.AuthorKey}
+				c.Text, c.Redacted = "", true
+				metrics.PersistSuppressed.WithLabelValues("comment", "redacted").Inc()
+			}
 		}
 		if c.Redacted {
 			redacted[c.CommentPk] = true

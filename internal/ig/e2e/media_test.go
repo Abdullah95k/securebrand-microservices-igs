@@ -255,10 +255,20 @@ func TestErasure(t *testing.T) {
 	if n := one(`SELECT count(*) FROM comments WHERE author_pk = $1`, authorPK) + one(`SELECT count(*) FROM comment_authors WHERE author_key = $1`, key); n != 0 {
 		t.Fatalf("the erased author was written back: %d", n)
 	}
+	if n := one(`SELECT count(*) FROM comments WHERE author_pk = $1 AND NOT redacted AND text IS NOT NULL`, stand); n < theirs {
+		t.Fatalf("read again, %d of the author's %d comments still have their text", n, theirs)
+	}
 
 	// The whole profile: its posts and comments stay under the replacement;
 	// the profile, its history and its pictures go.
 	posts := one(`SELECT count(*) FROM posts WHERE owner_pk = $1`, p.PK)
+	// One of the other profile's reels uses this one's original sound.
+	const named = `SELECT count(*) FROM posts WHERE (music->>'artist_pk')::bigint = $1 AND music->>'artist' <> ''`
+	sounds := one(named, p.PK)
+	if tag, err := s.DB.Exec(ctx, `UPDATE posts SET music = (SELECT music FROM posts WHERE (music->>'artist_pk')::bigint = $1 LIMIT 1)
+		WHERE media_pk = (SELECT media_pk FROM posts WHERE owner_pk = $2 AND music IS NOT NULL LIMIT 1)`, p.PK, other.PK); err != nil || tag.RowsAffected() != 1 || sounds == 0 {
+		t.Fatalf("the sound: %v %v, %d of their own", tag, err, sounds)
+	}
 	if code := s.Do(t, admin, "POST", "/v1/erasure-requests", map[string]any{"subject_type": "profile", "username": p.Username}, &e); code != http.StatusAccepted {
 		t.Fatalf("profile erasure: %d", code)
 	}
@@ -293,6 +303,15 @@ func TestErasure(t *testing.T) {
 	s.Wait(t, 3*time.Minute, s.Crawl(t, p.Username, full, lim, &igstaskv1.ProfileScope{UserPk: p.PK}))
 	if n := one(`SELECT count(*) FROM posts WHERE owner_pk = $1`, p.PK) + one(`SELECT count(*) FROM profiles WHERE user_pk = $1`, p.PK); n != 0 {
 		t.Fatalf("%d rows written back under the real id after the erasure", n)
+	}
+	if n := one(named, p.PK) + one(`SELECT count(*) FROM posts WHERE music->>'artist' = $1`, p.Username); n != 0 {
+		t.Fatalf("%d posts still name the erased maker of their sound", n)
+	}
+	if n := one(`SELECT count(*) FROM posts WHERE music->>'artist_erased_id' <> '' AND (music->>'artist_pk')::bigint = $1 AND music->>'audio_id' <> ''`, pstand); n != sounds+1 {
+		t.Fatalf("%d posts keep the erased maker's sound, want %d", n, sounds+1)
+	}
+	if one(named, other.PK) == 0 {
+		t.Fatal("the other profile's sounds lost their name")
 	}
 	if one(`SELECT count(*) FROM posts WHERE owner_pk = $1`, other.PK) == 0 {
 		t.Fatal("the other profile's posts went too")

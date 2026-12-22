@@ -592,7 +592,7 @@ func post(p *igv1.Post) []Out {
 	if m := p.Music; m != nil {
 		// audio_id is a contract ID, "ig:audio:<native id>", when the
 		// audio has one.
-		c.Audio = &contentv1.AudioRef{Title: m.Title, Artist: m.Artist, Original: proto.Bool(m.OriginalAudio)}
+		c.Audio = &contentv1.AudioRef{Title: m.Title, Artist: m.Artist, Original: proto.Bool(m.OriginalAudio), AuthorId: soundMaker(m).GetId()}
 		if m.AudioId != "" {
 			c.Audio.AudioId = ID(KindAudio, m.AudioId)
 		}
