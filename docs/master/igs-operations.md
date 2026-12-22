@@ -108,6 +108,7 @@ Replication is 3 on every topic. Partitions are as in `configs/ig/topics.yaml`.
 | `registry.account_request.v1` | The platform's registry gateway produces; the scheduler's leader consumes Instagram's requests when `ig.account_requests.enabled` (on in production) | platform + account reference | Contract `securebrand.registry.v1.AccountRequest`: add, update, pause, resume, collect now | The platform's | 168 h | `igs-ig-account-requests` |
 | `ig.job.v1` | Scheduler produces | job ID | `common.v1.JobEvent` | 12 | 168 h | (none today) |
 | `ig.erasure.v1` | Scheduler (eraser) produces, for the other services; no igs component consumes it (igs erases through the database) | Subject | `common.v1.Erasure` | 3 | 720 h | (none in igs) |
+| `lifecycle.erasure_outcomes.v1` | Scheduler (eraser) produces: how each `lifecycle.erasure.v1` request ended (contracts v1.15.0); only in `apply` | `<request_id>:igs` | `lifecycle.v1.ErasureOutcome` | the platform's | compacted | (none in igs) |
 | `content.account.v1`, `.account_snapshot.v1`, `.post.v1`, `.comment.v1`, `.metrics.v1` | Normalizer produces; the platform's writer consumes | As `registry/topics.yaml` says: the account ID (`ig:account:<pk>`) for accounts and snapshots; the post ID (`ig:post:<pk>`) for posts, comments and metrics | Contract v1.2.0: `securebrand.content.v1.Account`, `AccountSnapshot`, `Post`, `Comment`, `Metrics`; headers `sb-type`, `sb-contract` | The platform creates them | 168 h | (the platform's writer) |
 
 **Schema Registry.**
@@ -289,7 +290,7 @@ Important settings and their defaults (`ig:` section):
 | crawler-post | `igs.task.post.p0`, `.p1`, `.p2` (`igs-ig-crawler-post-p0`, `-p1`, `-p2`) | Same as crawler-profile | |
 | crawler-retry | `igs.task.retry.30s`, `.5m` (`igs-ig-retry-relay`) | `igs.task.*`: each task back to its own topic | |
 | api | none | `igs.task.profile.*`, `igs.task.post.*` | |
-| scheduler | none | `igs.task.profile.*`, `igs.task.post.*`, `ig.job.v1`, `ig.erasure.v1`, `ig.comment.v1` (deletions its re-reads find) | Describe every `igs-*` group and the topics they read (the lag gauges), and the end offsets of the six entity topics against `igs-ig-persister` (the job finalizer) |
+| scheduler | none | `igs.task.profile.*`, `igs.task.post.*`, `ig.job.v1`, `lifecycle.erasure_outcomes.v1`, `ig.erasure.v1`, `ig.comment.v1` (deletions its re-reads find) | Describe every `igs-*` group and the topics they read (the lag gauges), and the end offsets of the six entity topics against `igs-ig-persister` (the job finalizer) |
 | persister | The six entity topics: `ig.profile.v1`, `ig.post.v1`, `ig.post_metrics.v1`, `ig.comment.v1`, `ig.media.v1`, `ig.highlight.v1` (`igs-ig-persister`) | `igs.persist.dlq` | |
 | normalizer | The six entity topics (`igs-ig-normalizer-c1`; the earlier `igs-ig-normalizer` is no longer used) | `content.account.v1`, `content.account_snapshot.v1`, `content.post.v1`, `content.comment.v1`, `content.metrics.v1`, `content.media.v1`, `content.playlist.v1`, `content.audio.v1` | |
 | media-downloader | `igs.task.media` (`igs-ig-media-downloader`) | `content.media.ready.v1` | |

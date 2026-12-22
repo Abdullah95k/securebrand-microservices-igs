@@ -356,3 +356,46 @@ func TestWalledPosts(t *testing.T) {
 		t.Fatalf("gone photo: %+v, want unavailable, not_found, its counts kept", r)
 	}
 }
+
+// Records on their way when an erasure runs: the person's comments keep
+// their text under the replacement; without one (an erasure from before
+// D-098), they are redacted. Comments the emitter already replaced, and
+// other people's, are left alone.
+func TestSuppressAuthors(t *testing.T) {
+	db := testenv.PostgresIG(t)
+	ctx := context.Background()
+	if _, err := db.Exec(ctx, `INSERT INTO suppression (subject_type, subject_key, replacement_id, stand_pk) VALUES
+		('author', '01', 'ig:account:erased:abc', -5), ('author', '02', NULL, NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	c := func(key byte, pk int64, erased string) *igv1.Comment {
+		a := &igv1.Author{AuthorKey: []byte{key}, UserPk: pk, ErasedId: erased}
+		if erased == "" {
+			a.Username, a.FullName = "someone", "Some One"
+		}
+		return &igv1.Comment{CommentPk: int64(key), MediaPk: 1, OwnerPk: 2, Text: "as written", Author: a}
+	}
+	in := []*igv1.Comment{c(1, 7, ""), c(1, -5, "ig:account:erased:abc"), c(2, 8, ""), c(3, 9, "")}
+	out, err := (&Writer{DB: testenv.AsComponent(t, db, "persister")}).Suppress(ctx, Batch{Comments: in})
+	if err != nil || len(out.Comments) != 4 {
+		t.Fatalf("%v %v", out, err)
+	}
+	for i, want := range []struct {
+		pk       int64
+		erased   string
+		username string
+		text     string
+		redacted bool
+	}{
+		{-5, "ig:account:erased:abc", "", "as written", false},
+		{-5, "ig:account:erased:abc", "", "as written", false},
+		{0, "", "", "", true},
+		{9, "", "someone", "as written", false},
+	} {
+		x := out.Comments[i]
+		if x.Author.UserPk != want.pk || x.Author.ErasedId != want.erased || x.Author.Username != want.username || x.Text != want.text ||
+			x.Redacted != want.redacted || len(x.Author.AuthorKey) != 1 || (want.username == "" && x.Author.FullName != "") {
+			t.Errorf("comment %d: %v, want %+v", i, x, want)
+		}
+	}
+}

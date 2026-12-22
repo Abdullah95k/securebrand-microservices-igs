@@ -358,9 +358,10 @@ ig:
   # Erasure (owner's D-098): only personal data is deleted; the person's
   # posts, comments and media stay under a replacement id, republished with
   # it. record counts what each erasure would change and changes nothing;
-  # apply carries it out (the platform switches it). intake reads the
-  # requests on lifecycle.erasure.v1 (group igs-erasure), with the admin
-  # API's alongside.
+  # apply carries it out (the platform switches it) and answers each on
+  # lifecycle.erasure_outcomes.v1. intake reads the requests on
+  # lifecycle.erasure.v1 (group igs-erasure), with the admin API's
+  # alongside.
   erasure:
     mode: record
     intake: true

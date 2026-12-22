@@ -615,7 +615,7 @@ func (s *ProfileStage) pageSightings(ctx context.Context, kind string, owners []
 	var pks []int64
 	for _, o := range owners {
 		u := strings.ToLower(o.Username)
-		if !discovery.ValidUsername(u) || (o.PK != 0 && s.D.Suppression.PageSuppressed(o.PK)) {
+		if !discovery.ValidUsername(u) || (o.PK != 0 && s.D.Emit.Erased(o.PK)) {
 			continue
 		}
 		users, pks = append(users, u), append(pks, o.PK)

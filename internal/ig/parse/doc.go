@@ -15,7 +15,7 @@ package parse
 const (
 	ProfileVersion    = 1
 	GridVersion       = 1
-	PostVersion       = 1
+	PostVersion       = 2 // 2: an original sound's maker (artist_pk)
 	CommentsVersion   = 1
 	ReelsVersion      = 1
 	HighlightsVersion = 1

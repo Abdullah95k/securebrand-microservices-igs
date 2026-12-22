@@ -87,6 +87,7 @@
     "media_type": "MEDIA_TYPE_VIDEO",
     "music": {
       "artist": "user_65833cad",
+      "artist_pk": "82235808864",
       "audio_id": "28801469492316626",
       "original_audio": true,
       "title": "xxxxxxxx xxxxx"

@@ -522,6 +522,24 @@ func TestPostAudio(t *testing.T) {
 		!a.GetOriginal() || a.Url != "https://www.instagram.com/reels/audio/900/" {
 		t.Errorf("audio: key %s %+v", o.Key, a)
 	}
+	// An original sound's maker, by ID alone; none for a licensed track.
+	for _, c := range []struct {
+		m    *igv1.Music
+		want string
+	}{
+		{&igv1.Music{Artist: "maker", AudioId: "900", OriginalAudio: true, ArtistPk: 77}, "ig:account:77"},
+		{&igv1.Music{AudioId: "900", OriginalAudio: true, ArtistPk: -5, ArtistErasedId: "ig:account:erased:abc"}, "ig:account:erased:abc"},
+		{&igv1.Music{Artist: "maker", AudioId: "900", OriginalAudio: true}, ""},
+		{&igv1.Music{Artist: "Band", AudioId: "900", ArtistPk: 77}, ""},
+	} {
+		outs := Map(&igv1.Post{Obs: obs(), MediaPk: 5, OwnerPk: 42, TakenAt: timestamppb.New(at), Music: c.m})
+		conform(t, outs)
+		p, _ := one[*contentv1.Post](t, outs)
+		a, _ := one[*contentv1.Audio](t, outs)
+		if p.Audio.GetAuthorId() != c.want || a.Author.GetId() != c.want || a.Author.GetHandle() != "" || (c.want == "") != (a.Author == nil) {
+			t.Errorf("%v: maker %q on the post, %v on the sound, want %q", c.m, p.Audio.GetAuthorId(), a.Author, c.want)
+		}
+	}
 	if outs := Map(&igv1.Post{Obs: obs(), MediaPk: 5, OwnerPk: 42, Music: &igv1.Music{Title: "untitled"}}); len(outs) != 1 {
 		t.Errorf("a sound without an ID published %d events", len(outs)-1)
 	}

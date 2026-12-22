@@ -69,8 +69,14 @@ message Music {
   string title = 1;
   string artist = 2;
   string audio_id = 3;
-  // Original audio of the owner, rather than a licensed track.
+  // An original sound, rather than a licensed track: the post owner's own, or
+  // another account's that the post uses.
   bool original_audio = 4;
+  // The account that made an original sound; artist is then its username.
+  int64 artist_pk = 5;
+  // An erased maker's replacement id (D-098), as in Author.erased_id: title
+  // and artist are then empty.
+  string artist_erased_id = 6;
 }
 
 message CarouselChild {

@@ -38,16 +38,31 @@ func playlist(h *igv1.Highlight) []Out {
 }
 
 // audio maps a post's sound to content.audio.v1, keyed by its ID, with the
-// post's observation. Instagram names a reel's sound on its page; original
-// audio is the owner's own sound.
+// post's observation. Instagram names a reel's sound on its page, and an
+// original sound's maker: the post's owner, or another account.
 func audio(o *commonv1.Observation, m *igv1.Music) []Out {
 	if m == nil || m.AudioId == "" {
 		return nil
 	}
 	env := envelope(o, KindAudio, KindAudio, m.AudioId)
 	original := m.OriginalAudio
-	c := &contentv1.Audio{Envelope: env, Title: m.Title, Artist: m.Artist, Original: &original, Url: AudioURL(m.AudioId),
+	c := &contentv1.Audio{Envelope: env, Title: m.Title, Artist: m.Artist, Author: soundMaker(m), Original: &original, Url: AudioURL(m.AudioId),
 		Status: &contentv1.Status{Availability: contentv1.Availability_AVAILABILITY_VISIBLE}}
 	seal(env, c)
 	return []Out{{Topic: topics.ContentAudio, Key: env.Id, Msg: c}}
+}
+
+// soundMaker is the account that made an original sound, by its ID alone
+// (artist is its username); nil for a licensed track, or when Instagram
+// doesn't say. An erased maker is their replacement id (D-098).
+func soundMaker(m *igv1.Music) *contentv1.AccountRef {
+	switch {
+	case !m.OriginalAudio:
+		return nil
+	case m.ArtistErasedId != "":
+		return erasedRef(m.ArtistErasedId)
+	case m.ArtistPk > 0:
+		return &contentv1.AccountRef{Id: ID(KindAccount, pk(m.ArtistPk)), NativeId: pk(m.ArtistPk)}
+	}
+	return nil
 }
