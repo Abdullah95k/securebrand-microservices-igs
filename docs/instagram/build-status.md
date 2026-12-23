@@ -501,3 +501,7 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - Only in `apply`. A sweep, at most once a day and only when an erasure waits for it, rewrites in place each raw file that names the person, under `igs/keep/failures/`, `igs/keep/sample/` and `igs/30d/`. Posts, texts, other people and line numbers stay. Then the erasure is answered.
     - New raw answers are cleaned before they are kept.
     - Progress is in `raw_sweeps` (migration 00022). The scheduler now also lists, reads and writes the raw bucket.
+    - Merged in #160 (`0a3e989`).
+  - **November's accounts go back in (23 Dec, D-116, asked by the platform).** The new server's database is empty, so the platform rebuilds the list from its store and imports it in small batches.
+    - `igsctl profiles import --max-age-days N` reads each account N days back, as an account request's `backfill_days` does. 0 or no flag: `ig.limits.max_age_days`, as before.
+    - `--counts` prints numbers only. Without it, the import names invalid and failed entries.

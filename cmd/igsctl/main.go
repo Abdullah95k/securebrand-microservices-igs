@@ -40,6 +40,7 @@ commands:
   discovery import --file accounts.txt [--origin google|facebook|youtube|manual]
   discovery keywords seed | import --file F.yaml|F.csv | list [--language L] [--group G] | enable ID | disable ID
   profiles import --file accounts.txt [--client NAME] [--tier hot|warm|long_tail|auto | --interval 30m] [--paused] [--no-backfill]
+                  [--max-age-days N] [--counts]
   profiles tier --file accounts.txt (--tier hot|warm|long_tail|auto | --interval 30m)
   profiles pause --file accounts.txt | profiles resume --file accounts.txt
   health`)

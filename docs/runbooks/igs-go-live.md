@@ -137,6 +137,16 @@ Or from a file, one account a line, without an API key:
 kubectl -n igs exec -i deploy/igs-api -- igsctl profiles import --file - < accounts.txt
 ```
 
+For a list whose history is already in the platform's store, read only the days that are missing (`--max-age-days`, 1 to 365), and print numbers only (`--counts`: a refused entry is given by its place in the list, never by name):
+
+```bash
+kubectl -n igs exec -i deploy/igs-api -- igsctl profiles import --file - --max-age-days 45 --counts < accounts.txt
+```
+
+- **Only while the crawlers run.** Each new account's backfill is queued at once, and queued tasks are kept for 24 hours.
+- **The number stays on the account** as the window of its later full reads (the weekly reels pass). Importing the account again replaces it; without the flag, it goes back to `ig.limits.max_age_days`.
+- **Leave out accounts pinned to a tier.** Importing one again without `--tier` unpins it: its posting rate then places it.
+
 Each prints how many were registered, already registered, backfills started, and which entries were invalid. Pause or resume a list's scheduled runs (their data stays):
 
 ```bash
