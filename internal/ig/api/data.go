@@ -45,7 +45,8 @@ type Post struct {
 	MediaIDs             []string        `json:"media_ids,omitempty"`
 	Status               string          `json:"status"`
 	// Why the post is unavailable: login_wall (its page is walled for
-	// logged-out readers; only the grid's fields are known) or not_found.
+	// logged-out readers; only the grid's fields are known), not_found or
+	// private (its account is).
 	StatusReason *string `json:"status_reason,omitempty"`
 	// Comment coverage, as of the post's last read (REQ-008 fix 15):
 	// complete, partial, truncated or none; and the visible top-level

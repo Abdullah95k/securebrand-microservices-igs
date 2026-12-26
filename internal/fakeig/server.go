@@ -304,6 +304,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	var data any
+	var route map[string]any // the page's own route, where igs reads it
 	switch {
 	case len(parts) == 2 && (parts[0] == "p" || parts[0] == "reel"):
 		post := s.postByCode(parts[1])
@@ -325,6 +326,14 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 			data = map[string]any{"xig_polaris_media": nil}
 		case PageReshaped:
 			data = map[string]any{"xig_media_v2": map[string]any{"id": "POLARIS_" + str(post.PK)}}
+		case PageNotAvailable:
+			data, route = nil, map[string]any{"canonicalRouteName": "comet.igweb.PolarisErrorRoute", "tracePolicy": "polaris.httpErrorPage",
+				"rootView": map[string]any{"props": map[string]any{"failure_reason": nil, "restricted_age": nil, "page_type": "error"}}}
+		case PagePrivate:
+			data = map[string]any{"xig_logged_out_private_post_recommendations": []any{}}
+			route = map[string]any{"canonicalRouteName": "comet.igweb.PolarisLoggedOutPrivateDesktopPostRoute",
+				"tracePolicy": "polaris.privatePostPage", "params": map[string]any{"shortcode": post.Code},
+				"rootView": map[string]any{"props": map[string]any{"username": "x", "is_verified": false}}}
 		}
 	case len(parts) == 2 && parts[1] == "reels":
 		p := s.World.Profile(parts[0])
@@ -382,7 +391,11 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		c.Path = "/"
 		http.SetCookie(w, c)
 	}
-	blob, _ := json.Marshal(map[string]any{"result": map[string]any{"data": data}})
+	doc := map[string]any{"result": map[string]any{"data": data}}
+	if route != nil {
+		doc["initialRouteInfo"] = map[string]any{"route": route}
+	}
+	blob, _ := json.Marshal(doc)
 	head := fmt.Sprintf(`<script type="application/json" data-sjs>{"require":[["ScheduledServerJS","handle",null,[{"__bbox":{"define":[`+
 		`["LSD",[],{"token":"%s"},323],["InstagramSecurityConfig",[],{"csrf_token":"%s"},1],`+
 		`["SiteData",[],{"server_revision":1029000000,"haste_session":"20400.HYP:instagram_web_pkg.2.1...0","hsi":"7560000000000000001",`+

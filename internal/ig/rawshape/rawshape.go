@@ -36,8 +36,8 @@ type Shape struct {
 	// Phrases are the known phrases present in the page.
 	Phrases []string `json:"phrases,omitempty"`
 	// Routes, Pages and Views name the route the page was served for: its
-	// name and trace policy, its page name in Instagram's own logging, and
-	// its root component. Props are the route's properties and their kinds.
+	// name and trace policy, its page name in Instagram's own logging (and an
+	// error page's type and failure reason), and its root component. Props are the route's properties and their kinds.
 	Routes []string `json:"routes,omitempty"`
 	Pages  []string `json:"pages,omitempty"`
 	Views  []string `json:"views,omitempty"`
@@ -163,6 +163,9 @@ func (s *Shape) walk(key string, v gjson.Result, add func(*[]string, string)) {
 			if fieldName.MatchString(v.Str) {
 				add(&s.Pages, v.Str)
 			}
+		case "page_type", "failure_reason":
+			// The error page's own codes.
+			add(&s.Pages, key+":"+v.Str)
 		case "queryName":
 			add(&s.Queries, v.Str)
 		case "__dr":

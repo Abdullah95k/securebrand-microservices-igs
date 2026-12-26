@@ -135,8 +135,9 @@ message Post {
   string permalink = 32;
   PostStatus status = 33;
   // Why the status is UNAVAILABLE: "login_wall" (the post page is walled for
-  // logged-out readers; the post may still exist) or "not_found" (gone:
-  // deleted, archived or made private). Empty when VISIBLE.
+  // logged-out readers; the post may still exist), "not_found" (gone:
+  // deleted or archived) or "private" (its account is private). Empty when
+  // VISIBLE.
   string status_reason = 34;
   // The owner as the post's own data names it (D-027), when it does.
   string owner_username = 35;

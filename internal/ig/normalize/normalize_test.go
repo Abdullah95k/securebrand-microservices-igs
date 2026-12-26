@@ -251,11 +251,12 @@ func TestPostToContent(t *testing.T) {
 }
 
 // A walled post (E10) is restricted with what the grid gave and no counts;
-// a post gone from a re-read is unavailable. Both are partial, so stored
-// content isn't blanked.
+// a post gone from a re-read is unavailable, one of a private account
+// private. All are partial, so stored content isn't blanked.
 func TestUnavailablePosts(t *testing.T) {
 	for reason, want := range map[string]contentv1.Availability{
-		"login_wall": contentv1.Availability_AVAILABILITY_RESTRICTED, "gone": contentv1.Availability_AVAILABILITY_UNAVAILABLE,
+		"login_wall": contentv1.Availability_AVAILABILITY_RESTRICTED, "not_found": contentv1.Availability_AVAILABILITY_UNAVAILABLE,
+		"private": contentv1.Availability_AVAILABILITY_PRIVATE,
 	} {
 		outs := Map(&igv1.Post{Obs: obs(), MediaPk: 5, Shortcode: "C1", OwnerPk: 42, TakenAt: timestamppb.New(at), Caption: "x",
 			LikeCount: i64(1), Status: igv1.PostStatus_POST_STATUS_UNAVAILABLE, StatusReason: reason})

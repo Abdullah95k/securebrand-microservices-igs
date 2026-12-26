@@ -23,6 +23,8 @@ import (
 //     unavailable (not_found) without failing the job; it is published
 //     once, with its stored type, however often it is refreshed, and is
 //     visible again once its page is back;
+//   - so does Instagram's error page, seen again later on another exit;
+//   - a private account's page makes it unavailable (private), at one look;
 //   - one of another shape is drift, counted once for its post however
 //     often it is tried, and its page is kept with the failures.
 func TestUnreadablePosts(t *testing.T) {
@@ -87,6 +89,7 @@ func TestUnreadablePosts(t *testing.T) {
 		return v
 	}
 	drift, retries, gone, empty, noPost := parsed("drift"), parsed("drift_retry"), parsed("gone"), held("empty"), held("no_post")
+	private, notAvailable, heldPrivate := parsed("private"), held("not_available"), held("private")
 
 	// Gone: two refreshes find it so (visit wants each job completed).
 	page(reel, fakeig.PageEmpty)
@@ -98,7 +101,42 @@ func TestUnreadablePosts(t *testing.T) {
 	if d, g, e := parsed("drift")-drift, parsed("gone")-gone, held("empty")-empty; d != 0 || g != 2 || e != 1 {
 		t.Errorf("a gone post: %v drift, %v gone, %v empty; want 0, 2 (one a refresh), 1", d, g, e)
 	}
-	events := 0
+
+	// Back again.
+	page(reel, "")
+	due(reel)
+	visit(t, s)
+	status("visible", "")
+
+	// Instagram's error page: gone at the second look, which a later try
+	// takes; the next refresh needs one look and publishes nothing.
+	loads := func() float64 {
+		v, _, _ := sample("igs_tasks_total", map[string]string{"stage": "post", "outcome": "retry"})
+		return v
+	}
+	tries := loads()
+	page(reel, fakeig.PageNotAvailable)
+	for range 2 {
+		due(reel)
+		visit(t, s)
+		status("unavailable", "not_found")
+	}
+	if d, g, n, r := parsed("drift")-drift, parsed("gone")-gone, held("not_available")-notAvailable, loads()-tries; d != 0 || g != 4 || n != 1 || r != 1 {
+		t.Errorf("an error page: %v drift, %v gone, %v not_available, %v retries; want 0, 4 (2 from before), 1, 1", d, g, n, r)
+	}
+
+	// The account went private: one look, and one more event for the new
+	// reason.
+	page(reel, fakeig.PagePrivate)
+	for range 2 {
+		due(reel)
+		visit(t, s)
+		status("unavailable", "private")
+	}
+	if d, p, n, r := parsed("drift")-drift, parsed("private")-private, held("private")-heldPrivate, loads()-tries; d != 0 || p != 2 || n != 1 || r != 1 {
+		t.Errorf("a private post: %v drift, %v private, %v held, %v retries; want 0, 2, 1, 1 (from before)", d, p, n, r)
+	}
+	events := map[string]int{}
 	for _, r := range s.ReadTopic(t, topics.Post, 2*time.Second) {
 		var m igv1.Post
 		if err := proto.Unmarshal(r.Value, &m); err != nil {
@@ -107,13 +145,13 @@ func TestUnreadablePosts(t *testing.T) {
 		if m.MediaPk != reel || m.Status != igv1.PostStatus_POST_STATUS_UNAVAILABLE {
 			continue
 		}
-		events++
-		if m.StatusReason != "not_found" || m.ProductType != "clips" || !strings.Contains(m.Permalink, "/reel/") {
+		events[m.StatusReason]++
+		if m.ProductType != "clips" || !strings.Contains(m.Permalink, "/reel/") {
 			t.Errorf("gone reel published as %q, %q, %q", m.StatusReason, m.ProductType, m.Permalink)
 		}
 	}
-	if events != 1 {
-		t.Errorf("a gone post was published %d times, want once", events)
+	if len(events) != 2 || events["not_found"] != 2 || events["private"] != 1 {
+		t.Errorf("published %v; want not_found twice (gone twice, with a visible time between) and private once", events)
 	}
 
 	// Back again.

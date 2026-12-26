@@ -660,8 +660,9 @@ type Post struct {
 	Permalink       string     `protobuf:"bytes,32,opt,name=permalink,proto3" json:"permalink,omitempty"`
 	Status          PostStatus `protobuf:"varint,33,opt,name=status,proto3,enum=securebrand.ig.v1.PostStatus" json:"status,omitempty"`
 	// Why the status is UNAVAILABLE: "login_wall" (the post page is walled for
-	// logged-out readers; the post may still exist) or "not_found" (gone:
-	// deleted, archived or made private). Empty when VISIBLE.
+	// logged-out readers; the post may still exist), "not_found" (gone:
+	// deleted or archived) or "private" (its account is private). Empty when
+	// VISIBLE.
 	StatusReason string `protobuf:"bytes,34,opt,name=status_reason,json=statusReason,proto3" json:"status_reason,omitempty"`
 	// The owner as the post's own data names it (D-027), when it does.
 	OwnerUsername      string `protobuf:"bytes,35,opt,name=owner_username,json=ownerUsername,proto3" json:"owner_username,omitempty"`

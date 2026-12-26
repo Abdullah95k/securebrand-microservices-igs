@@ -58,7 +58,7 @@ var (
 
 	// Parsing.
 	ParseTotal        = counterVec("parse_total", "Parser runs by outcome.", "query", "parser_version", "outcome")
-	PostPageUnread    = counterVec("post_page_unread_total", "Posts whose page did not show them, once each, by what the page held: gated (a login wall in place of the detail), empty (no such post, confirmed on a second exit), and, as schema drift, error, no_post, other_post, incomplete or fields.", "held")
+	PostPageUnread    = counterVec("post_page_unread_total", "Posts whose page did not show them, once each, by what the page held: gated (a login wall in place of the detail), empty (no such post, confirmed on a second exit), not_available (Instagram's error page, confirmed later on a second exit), private (a private account's post), and, as schema drift, error, error_page, no_post, other_post, incomplete or fields.", "held")
 	ParseMissingField = counterVec("parse_missing_field_total", "Optional or required fields missing from responses.", "query", "field")
 
 	// Identities.
