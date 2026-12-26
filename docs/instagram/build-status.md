@@ -505,3 +505,9 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
   - **November's accounts go back in (23 Dec, D-116, asked by the platform).** The new server's database is empty, so the platform rebuilds the list from its store and imports it in small batches.
     - `igsctl profiles import --max-age-days N` reads each account N days back, as an account request's `backfill_days` does. 0 or no flag: `ig.limits.max_age_days`, as before.
     - `--counts` prints numbers only. Without it, the import names invalid and failed entries.
+    - Merged in #161 (`a52e07f`). Collection on the new server started on 23 Dec.
+  - **Posts that are gone no longer count as drift (26 Dec, asked by the platform, approved by the owner).** Unreadable posts, tried 5 times each and again at every refresh, set off `IgsIgSchemaDrift` at night, when few posts are read.
+    - A post page that says "no such post" on two different exits ends the post as `unavailable` (`not_found`), at once and not as drift. That a deleted post's page says this is inferred from the comments query; `igs_post_page_unread_total{held}` will show it.
+    - The post is published as unavailable once, with its stored type (a gone reel was sent as a photo before), so `Status.since` stays the time it was found gone. A refresh that reads it again makes it visible again.
+    - Any other unreadable post page is still drift. Its first page is now kept with the failures (`post_page/`), as the runbook already said, and the log names what the page held.
+    - The alert counts posts, not tries, and needs 5 different posts in an hour for `query="post"`. The other queries are unchanged.

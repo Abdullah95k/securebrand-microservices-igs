@@ -154,7 +154,18 @@ func noIdentity(t *igstaskv1.Task, cursor string, err error, c map[string]int64)
 // or no other exit is free; the caller then returns o. The new identity
 // may need bootstrapping.
 func (d *Deps) failover(ctx context.Context, stage string, id **session.Identity, o Outcome, hops *int) bool {
-	if o.Result != Retry || !o.Class.Blocking() || *hops >= d.Cfg.IG.BlockHops {
+	if o.Result != Retry || !o.Class.Blocking() {
+		return false
+	}
+	return d.elsewhere(ctx, stage, id, o.Class.String(), o.Counters, hops)
+}
+
+// elsewhere replaces *id with an identity on another exit of its tier, at
+// most ig.block_hops times a run; why names the class of answer that asks
+// for it. It returns false, leaving *id as it was, when the hops are used
+// up or no other exit is free.
+func (d *Deps) elsewhere(ctx context.Context, stage string, id **session.Identity, why string, c map[string]int64, hops *int) bool {
+	if *hops >= d.Cfg.IG.BlockHops {
 		return false
 	}
 	old := *id
@@ -162,17 +173,17 @@ func (d *Deps) failover(ctx context.Context, stage string, id **session.Identity
 	defer cancel()
 	nid, err := d.Pool.AcquireElsewhere(actx, old.Endpoint.Tier, old.Endpoint.Exit())
 	if err != nil {
-		slog.Debug("failover: no other exit", "stage", stage, "class", o.Class.String(), "err", err)
+		slog.Debug("failover: no other exit", "stage", stage, "class", why, "err", err)
 		return false
 	}
 	*hops++
 	d.Pool.Release(old)
 	*id = nid
-	metrics.IdentityHops.WithLabelValues(stage, o.Class.String()).Inc()
-	if o.Counters != nil {
-		o.Counters["identity_hops"]++
+	metrics.IdentityHops.WithLabelValues(stage, why).Inc()
+	if c != nil {
+		c["identity_hops"]++
 	}
-	slog.Debug("failover", "stage", stage, "class", o.Class.String(), "from", old.Endpoint.Exit(), "to", nid.Endpoint.Exit())
+	slog.Debug("failover", "stage", stage, "class", why, "from", old.Endpoint.Exit(), "to", nid.Endpoint.Exit())
 	return true
 }
 
@@ -431,16 +442,21 @@ func (d *Deps) saveReelsPass(ctx context.Context, userPK int64, full bool) error
 	return err
 }
 
-// storedCommentState is a post's comment count and newest comment time as
-// last stored, for incremental comment reads.
 // keepRaw offers a page load's HTML to the raw responses, read by parser,
 // and returns its reference, or "" when it is not kept (it is with
 // ig.capture_raw: all, or in the sample).
 func (d *Deps) keepRaw(ctx context.Context, query, parser string, body []byte, vars map[string]any) string {
+	return d.keepPage(ctx, query, parser, detect.OK, body, vars)
+}
+
+// keepPage is keepRaw for a page of class cls: one that did not parse
+// (detect.SchemaDrift) belongs with the failures, kept whatever
+// ig.capture_raw is short of none.
+func (d *Deps) keepPage(ctx context.Context, query, parser string, cls detect.Class, body []byte, vars map[string]any) string {
 	if d.GQL == nil || d.GQL.Raw == nil || len(body) == 0 {
 		return ""
 	}
-	return d.GQL.Raw.Capture(ctx, graphql.Raw{Query: query, Parser: parser, Class: detect.OK, Body: body, Vars: vars})
+	return d.GQL.Raw.Capture(ctx, graphql.Raw{Query: query, Parser: parser, Class: cls, Body: body, Vars: vars})
 }
 
 // storedPost returns a stored post's comment count when its comments were
@@ -470,6 +486,36 @@ func (d *Deps) storedPost(ctx context.Context, mediaPK int64) (count int64, newe
 		newest = *n
 	}
 	return count, newest, true
+}
+
+// storedKind is what a post gone from Instagram is published with: how it
+// was stored, and whether it is stored as gone already.
+type storedKind struct {
+	Gone        bool
+	MediaType   igv1.MediaType
+	ProductType string
+	Permalink   string
+}
+
+// storedKind returns a stored post's kind; ok is false when it is not
+// stored, or could not be read.
+func (d *Deps) storedKind(ctx context.Context, mediaPK int64) (k storedKind, ok bool) {
+	if d.DB == nil {
+		return k, false
+	}
+	var typ int32
+	err := d.DB.QueryRow(ctx, `SELECT p.status = 'unavailable' AND p.status_reason IS NOT DISTINCT FROM $2, p.media_type,
+			coalesce(p.product_type, ''), coalesce(p.permalink, '')
+		FROM posts p JOIN post_index i ON i.media_pk = p.media_pk AND i.taken_at = p.taken_at WHERE p.media_pk = $1`,
+		mediaPK, ReasonNotFound).Scan(&k.Gone, &typ, &k.ProductType, &k.Permalink)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+			slog.Warn("post: stored kind not read", "err", err)
+		}
+		return storedKind{}, false
+	}
+	k.MediaType = igv1.MediaType(typ)
+	return k, true
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

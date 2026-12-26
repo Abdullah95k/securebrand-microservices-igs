@@ -410,6 +410,7 @@ Are any logged?
   - `igs_exit_rests_total`;
   - `igs_identity_hops_total`, `igs_identity_retired_total` and `igs_identity_unparked_total`;
   - `igs_parse_missing_field_total` (drift);
+  - `igs_post_page_unread_total` (posts whose page didn't show them, by what it held);
   - `igs_kafka_consumer_lag`;
   - `igs_persist_rows_total` and `igs_persist_quarantined_total`;
   - `igs_schedule_lag_seconds`;

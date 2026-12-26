@@ -320,6 +320,12 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 			holder["comments_connection"] = s.commentPage(post, 0, CommentPageSize, "")
 		}
 		data = map[string]any{"xig_polaris_media": holder}
+		switch post.Page {
+		case PageEmpty:
+			data = map[string]any{"xig_polaris_media": nil}
+		case PageReshaped:
+			data = map[string]any{"xig_media_v2": map[string]any{"id": "POLARIS_" + str(post.PK)}}
+		}
 	case len(parts) == 2 && parts[1] == "reels":
 		p := s.World.Profile(parts[0])
 		if p == nil {

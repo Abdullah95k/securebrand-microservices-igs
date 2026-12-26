@@ -95,6 +95,22 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 			for _, f := range rep.Optional {
 				metrics.ParseMissingField.WithLabelValues("post", f).Inc()
 			}
+			if res.Gone {
+				k, _ := d.storedKind(ctx, sc.MediaPk)
+				if k.Gone || confirmGone(&st, id.Endpoint.Exit()) {
+					metrics.ParseTotal.WithLabelValues("post", "1", "gone").Inc()
+					if !k.Gone {
+						metrics.PostPageUnread.WithLabelValues(res.Held).Inc()
+					}
+					c["posts_empty"]++
+					return s.unavailable(ctx, t, sc, c)
+				}
+				_ = d.saveCkpt(ctx, t, st, c)
+				if d.elsewhere(ctx, "post", &id, detect.ContentUnavailable.String(), c, &hops) {
+					continue
+				}
+				return retry(t, st.Cursor, "30s", "post page: no such post, to be confirmed on another exit", c)
+			}
 			if res.Gated {
 				if st.Extra == nil {
 					st.Extra = map[string]string{}
@@ -103,6 +119,7 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 					// Three fresh identities saw the same wall: the post is
 					// age-gated or otherwise closed to logged-out readers.
 					c["posts_gated"]++
+					metrics.PostPageUnread.WithLabelValues(res.Held).Inc()
 					_, _ = d.Jobs.SetPost(ctx, t.JobId, sc.MediaPk, createdUnix, sc.ReportedCommentCount, jobs.PostGated)
 					return s.walled(ctx, t, sc, c)
 				}
@@ -114,8 +131,7 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 				return o
 			}
 			if !rep.OK() {
-				metrics.ParseTotal.WithLabelValues("post", "1", "drift").Inc()
-				return classOutcome(t, detect.SchemaDrift, fmt.Sprint(rep.Missing), st.Cursor, c)
+				return s.unread(ctx, t, sc, &st, pl.HTML, res.Held, rep.Missing, c)
 			}
 			metrics.ParseTotal.WithLabelValues("post", "1", "ok").Inc()
 			pageRef = d.keepRaw(ctx, "post_page", parse.ParserPost, pl.HTML, map[string]any{"shortcode": sc.Shortcode})
@@ -408,22 +424,75 @@ func (s *PostStage) publish(ctx context.Context, t *igstaskv1.Task, sc *igstaskv
 	return Outcome{}, false
 }
 
+// confirmGone counts a page that answered "no such post" on exit, and says
+// whether that settles it: a second exit saw the same (what an exit shows
+// can depend on its country), or, with no other exit to ask, the third look.
+func confirmGone(st *checkpoint.State, exit string) bool {
+	if st.Extra == nil {
+		st.Extra = map[string]string{}
+	}
+	first, looks := st.Extra["gone_exit"], atoi64(st.Extra["gone"])+1
+	if looks >= 3 || (looks > 1 && first != "" && exit != "" && exit != first) {
+		return true
+	}
+	if looks == 1 {
+		st.Extra["gone_exit"] = exit
+	}
+	st.Extra["gone"] = itoa(looks)
+	return false
+}
+
+// unread is a post page the parser can't read: schema drift. The post's
+// first unread page is counted as drift and kept with the failures; its
+// later tries count as drift_retry, so the drift alert counts posts, not
+// tries. held (parse.Held*) names what the page held instead; empty when the
+// post was there without a required field.
+func (s *PostStage) unread(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1.PostScope, st *checkpoint.State, html []byte,
+	held string, missing []string, c map[string]int64) Outcome {
+	if held == "" {
+		held = "fields"
+	}
+	outcome := "drift_retry"
+	if st.Extra["unread"] == "" {
+		outcome = "drift"
+		metrics.PostPageUnread.WithLabelValues(held).Inc()
+		s.D.keepPage(ctx, "post_page", parse.ParserPost, detect.SchemaDrift, html, map[string]any{"shortcode": sc.Shortcode})
+		if st.Extra == nil {
+			st.Extra = map[string]string{}
+		}
+		st.Extra["unread"] = held
+		_ = s.D.saveCkpt(ctx, t, *st, c)
+	}
+	metrics.ParseTotal.WithLabelValues("post", "1", outcome).Inc()
+	return classOutcome(t, detect.SchemaDrift, fmt.Sprintf("%v (%s)", missing, held), st.Cursor, c)
+}
+
 // unavailable publishes a post that is gone (deleted, archived, or made
-// private since it was listed).
+// private since it was listed), once: the time of its first event is when it
+// was found gone, and a later refresh that finds it gone still says nothing
+// new. The event names the post's stored type, which a refresh's task
+// doesn't know.
 func (s *PostStage) unavailable(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1.PostScope, c map[string]int64) Outcome {
 	d := s.D
 	c["posts_unavailable"]++
 	if sc.TakenAt == nil {
 		sc.TakenAt = timestampFromPK(sc.MediaPk)
 	}
-	b := d.Producer.NewBatch()
-	p := &igv1.Post{MediaPk: sc.MediaPk, Shortcode: sc.Shortcode, OwnerPk: sc.OwnerPk, TakenAt: sc.TakenAt,
-		Status: igv1.PostStatus_POST_STATUS_UNAVAILABLE, StatusReason: ReasonNotFound}
-	if err := d.Emit.Post(ctx, b, emit.Source{JobID: t.JobId, Query: "post_page", Mode: t.Mode}, p); err != nil {
-		return retry(t, "", "30s", err.Error(), c)
+	k, known := d.storedKind(ctx, sc.MediaPk)
+	if !known {
+		k = storedKind{MediaType: sc.MediaType, ProductType: sc.ProductType, Permalink: sc.Permalink}
 	}
-	if err := b.Wait(ctx); err != nil {
-		return retry(t, "", "30s", err.Error(), c)
+	if !k.Gone {
+		b := d.Producer.NewBatch()
+		p := &igv1.Post{MediaPk: sc.MediaPk, Shortcode: sc.Shortcode, OwnerPk: sc.OwnerPk, TakenAt: sc.TakenAt,
+			MediaType: k.MediaType, ProductType: k.ProductType, Permalink: k.Permalink,
+			Status: igv1.PostStatus_POST_STATUS_UNAVAILABLE, StatusReason: ReasonNotFound}
+		if err := d.Emit.Post(ctx, b, emit.Source{JobID: t.JobId, Query: "post_page", Mode: t.Mode}, p); err != nil {
+			return retry(t, "", "30s", err.Error(), c)
+		}
+		if err := b.Wait(ctx); err != nil {
+			return retry(t, "", "30s", err.Error(), c)
+		}
 	}
 	_, _ = d.Jobs.SetPost(ctx, t.JobId, sc.MediaPk, sc.TakenAt.Seconds, 0, jobs.PostComplete)
 	return done(c)

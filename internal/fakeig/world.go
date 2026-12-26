@@ -123,7 +123,18 @@ type Post struct {
 	LikesHidden bool
 	// Deleted posts leave the grid; their page answers 404.
 	Deleted bool
+	// Page, when set, is what the post's page holds in place of the post
+	// (Page*).
+	Page string
 }
+
+// What a post's page can hold in place of the post (Post.Page).
+const (
+	// PageEmpty: null for the post, as for one that is gone.
+	PageEmpty = "empty"
+	// PageReshaped: the post under a field igs doesn't know.
+	PageReshaped = "reshaped"
+)
 
 // CommentCount is the post's comment count as Instagram reports it:
 // top-level comments and their replies.
