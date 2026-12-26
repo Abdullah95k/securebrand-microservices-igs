@@ -312,7 +312,7 @@ func parseCheck(q string, body []byte, html bool) (bool, []string) {
 			return true, nil
 		}
 		res, rep := parse.PostPage(body, "", "https://www.instagram.com")
-		if res.Gated {
+		if res.Gated || res.Gone || res.Private {
 			return true, nil
 		}
 		return rep.OK(), rep.Missing

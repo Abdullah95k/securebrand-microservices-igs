@@ -874,7 +874,7 @@ entities:
     published_at: Post.status, Post.status_reason; content.post.v1 Post.is_deleted (gone only), extras.status, extras.status_reason
     history: latest
     personal_data: false
-    notes: 'status_reason says why (REQ-008 fix 15): not_found (deleted, archived or made private: Instagram doesn''t say which) or login_wall (the page is walled for logged-out readers). Gone posts are noticed by re-reads: within the 7-day refresh window, and at each post''s one full re-read at 30 days (REQ-008 fix 14).'
+    notes: 'status_reason says why (REQ-008 fix 15): not_found (deleted or archived: Instagram doesn''t say which), private (its account is private) or login_wall (the page is walled for logged-out readers). Gone posts are noticed by re-reads: within the 7-day refresh window, and at each post''s one full re-read at 30 days (REQ-008 fix 14).'
   - name: walled post pages
     meaning: Post page served only a login wall
     type: '-'

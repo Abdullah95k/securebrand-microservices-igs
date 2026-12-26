@@ -134,6 +134,10 @@ const (
 	PageEmpty = "empty"
 	// PageReshaped: the post under a field igs doesn't know.
 	PageReshaped = "reshaped"
+	// PageNotAvailable: Instagram's error page, served with status 200.
+	PageNotAvailable = "not_available"
+	// PagePrivate: the page of a private account's post.
+	PagePrivate = "private"
 )
 
 // CommentCount is the post's comment count as Instagram reports it:

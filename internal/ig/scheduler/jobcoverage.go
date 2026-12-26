@@ -27,6 +27,7 @@ var reasonCounters = []struct{ counter, class, detail string }{
 	{"posts_gated", "wall", "posts behind the login wall"},
 	{"login_wall", "login_required", "pages that served the login page"},
 	{"profiles_private", "private", "private profiles"},
+	{"posts_private", "private", "posts of private accounts"},
 	{"profiles_unavailable", "removed", "profiles not found"},
 	{"posts_unavailable", "removed", "posts not found"},
 	{"timelines_truncated", "limit", "timelines cut short"},

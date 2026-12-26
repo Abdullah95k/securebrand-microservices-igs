@@ -438,9 +438,12 @@ When page loads stop carrying the tokens and doc_ids the client needs (JavaScrip
 | `held` | The page | What igs does |
 |---|---|---|
 | `empty` | says there is no such post, on two different exits | `unavailable`, `not_found`; not drift |
+| `not_available` | is Instagram's error page (route `polaris.httpErrorPage`) and names no reason, at two looks at least 5 minutes apart, on two different exits | `unavailable`, `not_found`; not drift |
+| `private` | is the page of a private account's post (route `polaris.privatePostPage`) | `unavailable`, `private`, at the first look; not drift |
 | `gated` | a login wall in place of the post | `unavailable`, `login_wall` ([walled posts](#partial-jobs)); not drift |
 | `error` | no post, with an error beside it | drift |
-| `no_post` | has no post field at all | drift |
+| `error_page` | Instagram's error page with a failure reason or an age limit (not seen yet) | drift |
+| `no_post` | has no post field at all, and no route igs knows | drift |
 | `other_post` | another post's detail | drift |
 | `incomplete`, `fields` | the post, without a required field | drift |
 
@@ -677,7 +680,7 @@ A job ends `partial` when posts failed, or when a grid ended before the job's ag
 - reads none of its comments (`comments_state` `none`), and publishes no media and no metrics sample (an unavailable post's page gave no counts);
 - counts it in the job's `posts_gated`, and `posts_walled_published` when it was published. A post already stored keeps what was read before.
 
-Walled posts get no refreshes. If a later full run reads the page, the post becomes `visible`. A post that is gone (deleted, archived, made private or restricted) has `status_reason` `not_found`: its page answered 404, or "no such post" on two different exits. It is published once, so `Status.since` is when igs found it gone; its last full event says when it was last seen. If a refresh reads it again within its first 7 days, it becomes `visible`. On `content.post.v1`, a walled post isn't `is_deleted`: its extras say `"status": "unavailable", "status_reason": "login_wall"`.
+Walled posts get no refreshes. If a later full run reads the page, the post becomes `visible`. A post that is gone (deleted, archived or restricted) has `status_reason` `not_found`: its page answered 404, or "no such post" on two different exits, or Instagram's error page twice, at least 5 minutes apart. A post whose account went private has `private`. Either is published once, so `Status.since` is when igs found it so; its last full event says when it was last seen. If a refresh reads it again within its first 7 days, it becomes `visible`. On `content.post.v1`, a walled post isn't `is_deleted`: its extras say `"status": "unavailable", "status_reason": "login_wall"`.
 
 **Per-post comment coverage** (REQ-008 fix 15). When a job ends, each visible post it read gets `posts.comments_state` (in the API as `comments_state`):
 - `complete`: the read went from the first comment page to the last, or the post has no comments;

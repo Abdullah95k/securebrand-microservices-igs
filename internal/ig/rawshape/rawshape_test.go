@@ -25,7 +25,7 @@ func page(title, route, view, result string) rawsink.Line {
 <meta property="og:title" content="Hidden Person on Instagram: words">` +
 		`<script type="application/json" data-sjs>{"require":[["CometPlatformRootClient","init",[],[{"initialRouteInfo":{"route":{` +
 		`"canonicalRouteName":"` + route + `","tracePolicy":"polaris.` + route + `","url":"/p/` + code + `/","params":{"shortcode":"` + code + `"},` +
-		`"rootView":{"resource":{"__dr":"` + view + `"},"props":{"media_owner_username":"hidden.person","page_logging":{"name":"postPage","params":{"owner":"hidden.person"}},"enabled":true}},` +
+		`"rootView":{"resource":{"__dr":"` + view + `"},"props":{"page_type":"kind_a","media_owner_username":"hidden.person","page_logging":{"name":"postPage","params":{"owner":"hidden.person"}},"enabled":true}},` +
 		`"hashtags":["Hidden","person"]}}}]]]}</script>` +
 		`<script>x="adp_PolarisPostRootQueryRelayPreloader_123"</script>` +
 		`<script type="application/json" data-sjs>{"require":[["RelayPrefetchedStreamCache","next",[],["k",{"__bbox":{"result":` + result + `}}]]]}</script></head></html>`}
@@ -45,8 +45,8 @@ func TestOf(t *testing.T) {
 		{"phrases", strings.Join(gone.Phrases, ","), "Page not found"},
 		{"routes", strings.Join(gone.Routes, ","), "HttpErrorRoute,polaris.HttpErrorRoute"},
 		{"views", strings.Join(gone.Views, ","), "PolarisErrorRoot.react"},
-		{"pages", strings.Join(gone.Pages, ","), "postPage"},
-		{"props", strings.Join(gone.Props, ","), "enabled:bool,media_owner_username:text,page_logging:object,params.shortcode:text"},
+		{"pages", strings.Join(gone.Pages, ","), "page_type:kind_a,postPage"},
+		{"props", strings.Join(gone.Props, ","), "enabled:bool,media_owner_username:text,page_logging:object,page_type:text,params.shortcode:text"},
 		{"queries", strings.Join(gone.Queries, ","), "PolarisPostRootQuery"},
 		{"data", strings.Join(gone.Data, ","), "notice:text,viewer.user:null,viewer:object"},
 		{"errors", strings.Join(gone.Errors, ","), "error:1675002:CRITICAL"},

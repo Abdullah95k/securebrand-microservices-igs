@@ -25,10 +25,12 @@ type PostResult struct {
 	// Gated: the page holds the post but not its detail (a login wall
 	// drawn in place of it).
 	Gated bool
-	// Gone: the page answers that there is no such post for this reader
-	// (its field is null, with no error beside it): deleted, archived, made
-	// private or restricted. Held is then HeldEmpty.
+	// Gone: the page answers that there is no such post for this reader:
+	// deleted, archived or restricted. Held is then HeldEmpty or
+	// HeldNotAvailable.
 	Gone bool
+	// Private: the page says the post belongs to a private account.
+	Private bool
 	// Held says what a page without the post held instead (Held*); empty
 	// when the post was found.
 	Held string
@@ -40,12 +42,26 @@ const (
 	HeldEmpty      = "empty"      // null: no such post
 	HeldError      = "error"      // null, with an error beside it
 	HeldNoPost     = "no_post"    // no post field at all
+	// Instagram's error page: without a reason, "this page isn't available";
+	// with a failure reason or an age limit, something else.
+	HeldNotAvailable = "not_available"
+	HeldErrorPage    = "error_page"
+	// HeldPrivate: the page of a private account's post.
+	HeldPrivate = "private"
 	HeldOtherPost  = "other_post" // another post's detail
 	HeldIncomplete = "incomplete" // a detail without its code, pk or time
 )
 
 // postField is the root field that holds a page's post.
 const postField = "xig_polaris_media"
+
+// The routes Instagram serves a post's address with when it doesn't show
+// the post, by their trace policy (seen 26 December 2026: 17 and 2 of 19
+// unread posts; a post's own route is polaris.postPage).
+const (
+	routeError   = "polaris.httpErrorPage"
+	routePrivate = "polaris.privatePostPage"
+)
 
 // PostPage parses a post or reel page (/p/<code>/, /reel/<code>/). base is
 // the site's base URL, for the permalink.
@@ -71,7 +87,8 @@ func PostParts(parts []gjson.Result, shortcode, base string) (PostResult, walk.R
 	}
 	if !m.Exists() {
 		res.Held = held(parts, holder, shortcode)
-		res.Gated, res.Gone = res.Held == HeldGated, res.Held == HeldEmpty
+		res.Gated, res.Private = res.Held == HeldGated, res.Held == HeldPrivate
+		res.Gone = res.Held == HeldEmpty || res.Held == HeldNotAvailable
 		rep.AddMissing("media")
 		return res, rep
 	}
@@ -105,7 +122,48 @@ func held(parts []gjson.Result, holder gjson.Result, shortcode string) string {
 			out = HeldEmpty
 		}
 	}
+	if out == HeldNoPost {
+		var r route
+		for _, p := range parts {
+			r.read(p)
+		}
+		switch {
+		case r.private && !r.failed:
+			return HeldPrivate
+		case r.failed && !r.private && r.props && !r.reason:
+			return HeldNotAvailable
+		case r.failed:
+			return HeldErrorPage
+		}
+	}
 	return out
+}
+
+// route is what a page says of the route it was served with.
+type route struct {
+	failed, private bool // the error route, the private post's
+	props, reason   bool // the error's properties were found; one names a cause
+}
+
+// read collects the route from the page's JSON v.
+func (r *route) read(v gjson.Result) {
+	if v.IsObject() {
+		switch v.Get("tracePolicy").String() {
+		case routeError:
+			r.failed = true
+		case routePrivate:
+			r.private = true
+		}
+		if f := v.Get("rootView.props.failure_reason"); f.Exists() {
+			r.props = true
+			for _, x := range []gjson.Result{f, v.Get("rootView.props.restricted_age")} {
+				r.reason = r.reason || (x.Exists() && x.Type != gjson.Null)
+			}
+		}
+	} else if !v.IsArray() {
+		return
+	}
+	v.ForEach(func(_, x gjson.Result) bool { r.read(x); return true })
 }
 
 // nullPost reports whether an answer anywhere in v gives null for the post,

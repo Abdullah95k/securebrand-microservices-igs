@@ -532,15 +532,18 @@ func post(p *igv1.Post) []Out {
 	c := &contentv1.Post{Envelope: env, AccountId: owner, Type: typ, Subtype: sub, Url: PostURL(p), PublishedAt: exactTime(p.TakenAt),
 		Account: ownerRef}
 	if p.Status == igv1.PostStatus_POST_STATUS_UNAVAILABLE {
-		// A re-read that found the post gone (unavailable: logged out can't
-		// tell deleted from private), or a walled page (E10): what the grid
-		// gave and the status, counts unset. Partial, so stored content
-		// isn't blanked.
+		// A re-read that found the post gone (unavailable: Instagram doesn't
+		// say it was deleted) or its account private, or a walled page (E10):
+		// what the grid gave and the status, counts unset. Partial, so stored
+		// content isn't blanked.
 		env.Partial = true
 		c.Status = &contentv1.Status{Availability: contentv1.Availability_AVAILABILITY_UNAVAILABLE, Reason: p.StatusReason,
 			Since: env.ObservedAt}
-		if p.StatusReason == "login_wall" {
+		switch p.StatusReason {
+		case "login_wall":
 			c.Status.Availability = contentv1.Availability_AVAILABILITY_RESTRICTED
+		case "private":
+			c.Status.Availability = contentv1.Availability_AVAILABILITY_PRIVATE
 		}
 		if p.IsPinned != nil {
 			c.Flags = &contentv1.PostFlags{Pinned: p.IsPinned}

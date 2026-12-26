@@ -489,9 +489,10 @@ func (d *Deps) storedPost(ctx context.Context, mediaPK int64) (count int64, newe
 }
 
 // storedKind is what a post gone from Instagram is published with: how it
-// was stored, and whether it is stored as gone already.
+// was stored, and why it is stored as unavailable already (Reason*; empty:
+// it isn't).
 type storedKind struct {
-	Gone        bool
+	Reason      string
 	MediaType   igv1.MediaType
 	ProductType string
 	Permalink   string
@@ -504,10 +505,10 @@ func (d *Deps) storedKind(ctx context.Context, mediaPK int64) (k storedKind, ok 
 		return k, false
 	}
 	var typ int32
-	err := d.DB.QueryRow(ctx, `SELECT p.status = 'unavailable' AND p.status_reason IS NOT DISTINCT FROM $2, p.media_type,
+	err := d.DB.QueryRow(ctx, `SELECT CASE WHEN p.status = 'unavailable' THEN coalesce(p.status_reason, '') ELSE '' END, p.media_type,
 			coalesce(p.product_type, ''), coalesce(p.permalink, '')
 		FROM posts p JOIN post_index i ON i.media_pk = p.media_pk AND i.taken_at = p.taken_at WHERE p.media_pk = $1`,
-		mediaPK, ReasonNotFound).Scan(&k.Gone, &typ, &k.ProductType, &k.Permalink)
+		mediaPK).Scan(&k.Reason, &typ, &k.ProductType, &k.Permalink)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
 			slog.Warn("post: stored kind not read", "err", err)

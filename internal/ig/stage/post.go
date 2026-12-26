@@ -82,7 +82,7 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 		case pl == nil:
 			return retry(t, st.Cursor, "30s", "post page: "+err.Error(), c)
 		case pl.Class == detect.ContentUnavailable:
-			return s.unavailable(ctx, t, sc, c)
+			return s.unavailable(ctx, t, sc, ReasonNotFound, c)
 		case pl.Class != detect.OK || err != nil:
 			o := classOutcome(t, pl.Class, pl.Reason, st.Cursor, c)
 			if d.failover(ctx, "post", &id, o, &hops) {
@@ -95,17 +95,30 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 			for _, f := range rep.Optional {
 				metrics.ParseMissingField.WithLabelValues("post", f).Inc()
 			}
-			if res.Gone {
+			if res.Gone || res.Private {
+				reason, outcome := ReasonNotFound, "gone"
+				if res.Private {
+					reason, outcome = ReasonPrivate, "private"
+				}
 				k, _ := d.storedKind(ctx, sc.MediaPk)
-				if k.Gone || confirmGone(&st, id.Endpoint.Exit()) {
-					metrics.ParseTotal.WithLabelValues("post", "1", "gone").Inc()
-					if !k.Gone {
+				// A private post's page says so itself: one look settles it.
+				if k.Reason == reason || res.Private || confirmGone(&st, id.Endpoint.Exit()) {
+					metrics.ParseTotal.WithLabelValues("post", "1", outcome).Inc()
+					if k.Reason != reason {
 						metrics.PostPageUnread.WithLabelValues(res.Held).Inc()
 					}
-					c["posts_empty"]++
-					return s.unavailable(ctx, t, sc, c)
+					if res.Held == parse.HeldEmpty {
+						c["posts_empty"]++
+					}
+					return s.unavailable(ctx, t, sc, reason, c)
 				}
 				_ = d.saveCkpt(ctx, t, st, c)
+				if res.Held == parse.HeldNotAvailable && st.Extra["gone"] == "1" {
+					// Instagram's error page doesn't name the post, so a short
+					// trouble of its own could look the same: the second look
+					// is a later one.
+					return retry(t, st.Cursor, "5m", "post page: not available, to be confirmed later", c)
+				}
 				if d.elsewhere(ctx, "post", &id, detect.ContentUnavailable.String(), c, &hops) {
 					continue
 				}
@@ -330,7 +343,7 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 		metrics.ParseTotal.WithLabelValues("comments", "1", "ok").Inc()
 		if res.NodeNull {
 			if st.Pages == 0 && !sc.DetailKnown {
-				return s.unavailable(ctx, t, sc, c)
+				return s.unavailable(ctx, t, sc, ReasonNotFound, c)
 			}
 			finished = true
 			break
@@ -467,14 +480,18 @@ func (s *PostStage) unread(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1
 	return classOutcome(t, detect.SchemaDrift, fmt.Sprintf("%v (%s)", missing, held), st.Cursor, c)
 }
 
-// unavailable publishes a post that is gone (deleted, archived, or made
-// private since it was listed), once: the time of its first event is when it
-// was found gone, and a later refresh that finds it gone still says nothing
-// new. The event names the post's stored type, which a refresh's task
-// doesn't know.
-func (s *PostStage) unavailable(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1.PostScope, c map[string]int64) Outcome {
+// unavailable publishes a post that is gone, or private since it was listed
+// (reason: ReasonNotFound, ReasonPrivate), once: the time of its first event
+// is when it was found so, and a later refresh that finds the same says
+// nothing new. The event names the post's stored type, which a refresh's
+// task doesn't know.
+func (s *PostStage) unavailable(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1.PostScope, reason string, c map[string]int64) Outcome {
 	d := s.D
-	c["posts_unavailable"]++
+	if reason == ReasonPrivate {
+		c["posts_private"]++
+	} else {
+		c["posts_unavailable"]++
+	}
 	if sc.TakenAt == nil {
 		sc.TakenAt = timestampFromPK(sc.MediaPk)
 	}
@@ -482,11 +499,11 @@ func (s *PostStage) unavailable(ctx context.Context, t *igstaskv1.Task, sc *igst
 	if !known {
 		k = storedKind{MediaType: sc.MediaType, ProductType: sc.ProductType, Permalink: sc.Permalink}
 	}
-	if !k.Gone {
+	if k.Reason != reason {
 		b := d.Producer.NewBatch()
 		p := &igv1.Post{MediaPk: sc.MediaPk, Shortcode: sc.Shortcode, OwnerPk: sc.OwnerPk, TakenAt: sc.TakenAt,
 			MediaType: k.MediaType, ProductType: k.ProductType, Permalink: k.Permalink,
-			Status: igv1.PostStatus_POST_STATUS_UNAVAILABLE, StatusReason: ReasonNotFound}
+			Status: igv1.PostStatus_POST_STATUS_UNAVAILABLE, StatusReason: reason}
 		if err := d.Emit.Post(ctx, b, emit.Source{JobID: t.JobId, Query: "post_page", Mode: t.Mode}, p); err != nil {
 			return retry(t, "", "30s", err.Error(), c)
 		}
@@ -545,8 +562,11 @@ func (s *PostStage) emitComments(ctx context.Context, b *kafka.Batch, t *igstask
 const (
 	// ReasonLoginWall: the post page is walled for logged-out readers.
 	ReasonLoginWall = "login_wall"
-	// ReasonNotFound: the post is gone (deleted, archived or made private).
+	// ReasonNotFound: the post is gone (deleted or archived; Instagram
+	// doesn't say which).
 	ReasonNotFound = "not_found"
+	// ReasonPrivate: the post's account is private.
+	ReasonPrivate = "private"
 )
 
 // walled publishes a post whose page three fresh identities found walled,

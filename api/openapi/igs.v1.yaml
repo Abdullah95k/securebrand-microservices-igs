@@ -618,8 +618,8 @@ components:
         status: {type: string, enum: [visible, unavailable]}
         status_reason:
           type: string
-          enum: [login_wall, not_found]
-          description: Why the post is unavailable. login_wall means its page is walled for logged-out readers; only the grid's fields (id, shortcode, time, type) are known and its counts are absent.
+          enum: [login_wall, not_found, private]
+          description: Why the post is unavailable. not_found means it is gone; private, that its account is private. login_wall means its page is walled for logged-out readers; only the grid's fields (id, shortcode, time, type) are known and its counts are absent.
         comments_state:
           type: string
           enum: [complete, partial, truncated, none]
