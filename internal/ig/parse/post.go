@@ -25,7 +25,27 @@ type PostResult struct {
 	// Gated: the page holds the post but not its detail (a login wall
 	// drawn in place of it).
 	Gated bool
+	// Gone: the page answers that there is no such post for this reader
+	// (its field is null, with no error beside it): deleted, archived, made
+	// private or restricted. Held is then HeldEmpty.
+	Gone bool
+	// Held says what a page without the post held instead (Held*); empty
+	// when the post was found.
+	Held string
 }
+
+// What a post page held in place of the post (PostResult.Held).
+const (
+	HeldGated      = "gated"      // the post, without its detail
+	HeldEmpty      = "empty"      // null: no such post
+	HeldError      = "error"      // null, with an error beside it
+	HeldNoPost     = "no_post"    // no post field at all
+	HeldOtherPost  = "other_post" // another post's detail
+	HeldIncomplete = "incomplete" // a detail without its code, pk or time
+)
+
+// postField is the root field that holds a page's post.
+const postField = "xig_polaris_media"
 
 // PostPage parses a post or reel page (/p/<code>/, /reel/<code>/). base is
 // the site's base URL, for the permalink.
@@ -45,14 +65,13 @@ func PostParts(parts []gjson.Result, shortcode, base string) (PostResult, walk.R
 		}
 	}
 	for _, p := range parts {
-		if holder = walk.Find(p, "xig_polaris_media"); holder.Exists() {
+		if holder = walk.Find(p, postField); holder.Exists() {
 			break
 		}
 	}
 	if !m.Exists() {
-		if holder.IsObject() && holder.Get("if_not_gated_logged_out").Type == gjson.Null {
-			res.Gated = true
-		}
+		res.Held = held(parts, holder, shortcode)
+		res.Gated, res.Gone = res.Held == HeldGated, res.Held == HeldEmpty
 		rep.AddMissing("media")
 		return res, rep
 	}
@@ -61,6 +80,52 @@ func PostParts(parts []gjson.Result, shortcode, base string) (PostResult, walk.R
 		res.Comments, _ = comments([]gjson.Result{holder}, CommentContext{MediaPK: res.Post.MediaPk, OwnerPK: res.Post.OwnerPk, PostTakenAt: res.Post.TakenAt})
 	}
 	return res, rep
+}
+
+// held says what a page without the post's detail held; holder is its post
+// field, when that is not null.
+func held(parts []gjson.Result, holder gjson.Result, shortcode string) string {
+	if holder.IsObject() {
+		detail := holder.Get("if_not_gated_logged_out")
+		code := detail.Get("code").String()
+		switch {
+		case detail.Type == gjson.Null:
+			return HeldGated
+		case code != "" && code != shortcode:
+			return HeldOtherPost
+		}
+		return HeldIncomplete
+	}
+	out := HeldNoPost
+	for _, p := range parts {
+		switch null, failed := nullPost(p); {
+		case failed:
+			return HeldError
+		case null:
+			out = HeldEmpty
+		}
+	}
+	return out
+}
+
+// nullPost reports whether an answer anywhere in v gives null for the post,
+// and whether one of those carries errors: Instagram also answers null when
+// the read itself failed, which says nothing about the post.
+func nullPost(v gjson.Result) (null, failed bool) {
+	if !v.IsObject() && !v.IsArray() {
+		return false, false
+	}
+	if v.IsObject() {
+		if f := v.Get("data." + postField); f.Exists() && f.Type == gjson.Null {
+			null, failed = true, len(v.Get("errors").Array()) > 0
+		}
+	}
+	v.ForEach(func(_, x gjson.Result) bool {
+		n, f := nullPost(x)
+		null, failed = null || n, failed || f
+		return !failed
+	})
+	return null, failed
 }
 
 // mediaByCode finds the post's own media object: the one with its shortcode

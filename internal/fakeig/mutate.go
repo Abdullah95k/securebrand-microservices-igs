@@ -117,6 +117,19 @@ func (w *World) DeletePost(pk int64) error {
 	return nil
 }
 
+// SetPostPage makes a post's page hold something else in place of the post
+// (PageEmpty, PageReshaped; empty: the post again).
+func (w *World) SetPostPage(pk int64, page string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	post := w.posts[pk]
+	if post == nil {
+		return errors.New("fakeig: no post")
+	}
+	post.Page = page
+	return nil
+}
+
 // PostTruth is what a complete read of a post should store.
 type PostTruth struct {
 	PK       int64

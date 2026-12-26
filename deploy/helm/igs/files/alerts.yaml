@@ -273,14 +273,24 @@ groups:
             no active account and canary_pages is empty).
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#registry-stale-doc_id-rotated
       - alert: IgsIgSchemaDrift
-        expr: igs:ig_parse_drift_ratio:rate15m > 0.05
+        # A post page counts once per post (its later tries are
+        # drift_retry). A few posts can be unreadable on their own, and at
+        # night few are read, so post takes 5 different posts in an hour.
+        expr: |
+          igs:ig_parse_drift_ratio:rate15m{query!="post"} > 0.05
+          or (
+            igs:ig_parse_drift_ratio:rate15m{query="post"} > 0.05
+            and on (query) sum by (query) (increase(igs_parse_total{query="post", outcome="drift"}[1h])) >= 5
+          )
         for: 15m
         labels: {severity: critical}
         annotations:
           summary: "{{ $labels.query }}: {{ $value | humanizePercentage }} of responses miss required fields"
           description: >-
             Instagram changed the response shape. Raw failing responses are in
-            the raw bucket under s3.raw_keep_prefix, by query.
+            the raw bucket under s3.raw_keep_prefix, by query (post pages:
+            post_page). igs_post_page_unread_total{held} says what the post
+            pages held instead.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#schema-drift
       - alert: IgsIgOptionalFieldDrift
         # Instagram renamed or dropped a field the parser treats as

@@ -14,6 +14,14 @@ import (
 // visit makes the only scheduled profile due and waits for its run.
 func visit(t *testing.T, s *Stack) {
 	t.Helper()
+	if st := s.WaitStatus(t, startVisit(t, s), 2*time.Minute); st != "completed" {
+		t.Fatalf("scheduled run %s", st)
+	}
+}
+
+// startVisit makes the only scheduled profile due and returns its run's job.
+func startVisit(t *testing.T, s *Stack) string {
+	t.Helper()
 	ctx := context.Background()
 	var last, job string
 	if err := s.DB.QueryRow(ctx, `UPDATE profile_schedule SET next_run_at = now() RETURNING last_job_id::text`).Scan(&last); err != nil {
@@ -25,9 +33,7 @@ func visit(t *testing.T, s *Stack) {
 			t.Fatal("the planner started no scheduled run")
 		}
 	}
-	if st := s.WaitStatus(t, job, 2*time.Minute); st != "completed" {
-		t.Fatalf("scheduled run %s", st)
-	}
+	return job
 }
 
 // The reels tab shows a reel's new comment count on every visit, before the

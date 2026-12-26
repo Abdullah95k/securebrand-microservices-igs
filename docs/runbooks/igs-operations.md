@@ -54,7 +54,7 @@ The scheduler's pod has the proxy tiers when the `proxies` Secret exists, so its
 | Daily budget | `igs_budget_projected{kind}` against `igs_budget_limit{kind}`; `igs_budget_backfill_paused` | under the limit; 0 |
 | Discovery | `igs_discovery_vets_total{outcome}`, `igs_discovery_candidates{status}` | vets flowing; `failed` rare |
 | Breakers | `igs_breaker_state{name="proxy:..."}`, `{name="query:..."}` (2 = open) | all 0 |
-| Parser health | `igs_parse_total{outcome="drift"}`, `igs:ig_parse_missing_per_response:rate1h` against 7 days ago | drift ≈ 0; optional fields as last week |
+| Parser health | `igs_parse_total{outcome="drift"}`, `igs_post_page_unread_total{held}`, `igs:ig_parse_missing_per_response:rate1h` against 7 days ago | drift ≈ 0; optional fields as last week |
 | Registry | `igs_registry_query_healthy{query}`, `igs_registry_sync_last_success_timestamp_seconds` | all 1; last success < 1 h ago |
 | Lanes | `igs_lane_slots{stage,lane,state}` | `waiting` on p0 ≈ 0 |
 | Consumer lag | `igs:ig_leader:kafka_consumer_lag{group,topic}` (groups `igs-ig-*`) | p0 groups ≈ 0; persister < 1 min |
@@ -433,6 +433,19 @@ When page loads stop carrying the tokens and doc_ids the client needs (JavaScrip
 
 `IgsIgSchemaDrift` fires when responses of a query miss required fields. Instagram changed the shape.
 
+**For `query="post"`**, a post counts once, however often it is tried, and the alert needs 5 different posts in an hour. `igs_post_page_unread_total{held}` counts the posts whose page didn't show them, once each, by what the page held:
+
+| `held` | The page | What igs does |
+|---|---|---|
+| `empty` | says there is no such post, on two different exits | `unavailable`, `not_found`; not drift |
+| `gated` | a login wall in place of the post | `unavailable`, `login_wall` ([walled posts](#partial-jobs)); not drift |
+| `error` | no post, with an error beside it | drift |
+| `no_post` | has no post field at all | drift |
+| `other_post` | another post's detail | drift |
+| `incomplete`, `fields` | the post, without a required field | drift |
+
+A drifted post is tried 5 times, then goes to the DLQ. Its first page is kept with the failing responses, under `post_page/`; the log line `task failed after retries` names what the page held.
+
 1. The failing responses are in the raw bucket under `s3.raw_keep_prefix` (`raw-failures/<query>/`, or `igs/keep/failures/<query>/` on the platform's bucket), whatever `ig.capture_raw` is, short of `none`.
 2. Fix the parser in `internal/ig/parse` against them. Add the scrubbed response as a golden fixture (`internal/ig/fixtures`), then release.
 3. `IgsIgOptionalFieldDrift` is the quiet version: an optional field went missing far more often than a week ago. Nothing fails, but the data loses the field.
@@ -655,7 +668,7 @@ A job ends `partial` when posts failed, or when a grid ended before the job's ag
 - reads none of its comments (`comments_state` `none`), and publishes no media and no metrics sample (an unavailable post's page gave no counts);
 - counts it in the job's `posts_gated`, and `posts_walled_published` when it was published. A post already stored keeps what was read before.
 
-Walled posts get no refreshes. If a later full run reads the page, the post becomes `visible`. A post that is gone (deleted, archived or made private) has `status_reason` `not_found`. On `content.post.v1`, a walled post isn't `is_deleted`: its extras say `"status": "unavailable", "status_reason": "login_wall"`.
+Walled posts get no refreshes. If a later full run reads the page, the post becomes `visible`. A post that is gone (deleted, archived, made private or restricted) has `status_reason` `not_found`: its page answered 404, or "no such post" on two different exits. It is published once, so `Status.since` is when igs found it gone; its last full event says when it was last seen. If a refresh reads it again within its first 7 days, it becomes `visible`. On `content.post.v1`, a walled post isn't `is_deleted`: its extras say `"status": "unavailable", "status_reason": "login_wall"`.
 
 **Per-post comment coverage** (REQ-008 fix 15). When a job ends, each visible post it read gets `posts.comments_state` (in the API as `comments_state`):
 - `complete`: the read went from the first comment page to the last, or the post has no comments;

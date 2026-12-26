@@ -100,6 +100,9 @@ type CrawlerOptions struct {
 // relay. db is a pool on schema ig.
 func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *redis.Client, producer *kafka.Producer, o CrawlerOptions) (*Crawler, error) {
 	g := cfg.IG
+	// The drift alert counts increases of this series: from 0, so that a
+	// pod's first drifted post counts too.
+	metrics.ParseTotal.WithLabelValues("post", "1", "drift").Add(0)
 	seedBytes, err := configs.FS.ReadFile(g.RegistrySeed)
 	if err != nil {
 		return nil, fmt.Errorf("registry seed: %w", err)
