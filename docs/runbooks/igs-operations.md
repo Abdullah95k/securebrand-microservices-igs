@@ -447,8 +447,17 @@ When page loads stop carrying the tokens and doc_ids the client needs (JavaScrip
 A drifted post is tried 5 times, then goes to the DLQ. Its first page is kept with the failing responses, under `post_page/`; the log line `task failed after retries` names what the page held.
 
 1. The failing responses are in the raw bucket under `s3.raw_keep_prefix` (`raw-failures/<query>/`, or `igs/keep/failures/<query>/` on the platform's bucket), whatever `ig.capture_raw` is, short of `none`.
-2. Fix the parser in `internal/ig/parse` against them. Add the scrubbed response as a golden fixture (`internal/ig/fixtures`), then release.
-3. `IgsIgOptionalFieldDrift` is the quiet version: an optional field went missing far more often than a week ago. Nothing fails, but the data loses the field.
+2. See what kind of response they are without reading them:
+
+   ```bash
+   kubectl -n igs exec deploy/igs-scheduler -- igsctl raw shapes --query post_page --since 24h
+   ```
+
+   - It prints their structure only, grouped by shape: the route, page and component the page names, the queries it preloads, the root fields of its answers with their kinds, error codes, known phrases ("Page not found") and sizes. `only_unreadable` and `only_readable` list what sets them apart from readable responses of the same query.
+   - It prints no names, texts, links, IDs or shortcodes. A page title it doesn't know is only "another".
+   - It only reads the raw bucket, one file at a time: about 50 MB of memory, and a second for 12 pages. The scheduler's key may list and read there; the crawlers' own keys may only write.
+3. Fix the parser in `internal/ig/parse` against them. Add the scrubbed response as a golden fixture (`internal/ig/fixtures`), then release.
+4. `IgsIgOptionalFieldDrift` is the quiet version: an optional field went missing far more often than a week ago. Nothing fails, but the data loses the field.
 
 ## No data
 

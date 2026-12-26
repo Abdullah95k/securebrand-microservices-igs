@@ -24,7 +24,7 @@ The same image holds every binary. Ops port `:9090` on each (`/metrics`, `/healt
 | `igs-media --roles downloader` (media-downloader) | Downloads media files, but only for jobs that ask (`include_media`, **off**). Announces each stored file on `content.media.ready.v1` (contract v1.2.0). | Long-running | 2, KEDA 2 to 12 | Yes | None (S3) |
 | `igs-media --roles janitor` (media-janitor) | Deletes files once analysis acknowledges them (`content.media.processed.v1`), or at their deadline (`media.ttl`: 72 h by default, at least 24 h), and records it on `content.media.deleted.v1`. | Long-running | 1 | No need | None |
 | `igs-registry-sync` (registry-sync) | Keeps Instagram's GraphQL query IDs current. It reads canary profiles' pages and scripts, then tests and promotes new IDs. | Long-running | 1 (Valkey lock) | No | Registry rows in Postgres |
-| `igsctl` (Helm hook Jobs) | `migrate up/down/status`, `kafka apply`, `schemas apply/check`, `apikey`, `registry`, `dlq replay`, `profiles`, `keywords`. | Jobs and CLI | Per install or upgrade | - | - |
+| `igsctl` (Helm hook Jobs) | `migrate up/down/status`, `kafka apply`, `schemas apply/check`, `apikey`, `registry`, `dlq replay`, `profiles`, `keywords`, `raw shapes`. | Jobs and CLI | Per install or upgrade | - | - |
 | `igs-spike` | Phase 0 kit: the probe, `phase0` runs, the tagged-tab test. **Not deployed.** The owner runs it by hand. | One-off | - | - | Local output files |
 | `fakeig`, `devs3` | Fake Instagram and local S3, for tests and staging. | Test only | - | - | - |
 
