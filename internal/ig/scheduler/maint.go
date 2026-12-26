@@ -69,26 +69,85 @@ func (m *Maintenance) Tick(ctx context.Context) error {
 // Reaper ends jobs that stopped making progress: partial when tasks are
 // still pending without activity, failed when their accounting state is
 // gone. Like the finalizer, it publishes each one's ig.job.v1 and
-// collection.coverage.v1.
+// collection.coverage.v1. It cancels nothing: a task that turns up later
+// still runs, and what it reads is kept.
+//
+// A job whose tasks wait their turn in the queue shows no activity either
+// (a batch of new accounts fills the backfill lane for hours), so one is
+// ended only once its lane has no task left from its time, or after
+// MaxWait, when the queue no longer keeps such a task.
 type Reaper struct {
 	DB       *pgxpool.Pool // schema ig
 	Jobs     *jobs.Tracker
 	Producer *kafka.Producer
 	After    time.Duration
+	MaxWait  time.Duration
+}
+
+// requeue is the most between a job's last activity and the moment its
+// tasks are queued: a retry's 5 minutes, up to a quarter more, and the relay.
+const requeue = 10 * time.Minute
+
+// laneAt is a lane's queue up to a time.
+type laneAt struct {
+	lane igstaskv1.Lane
+	at   time.Time
+}
+
+// waiting reports whether the lane may still hold a task of a job last
+// active at last. seen keeps the answers of one tick, to the minute.
+func (r *Reaper) waiting(ctx context.Context, lane igstaskv1.Lane, last time.Time, seen map[laneAt]bool) (bool, error) {
+	k := laneAt{lane, last.Add(requeue).Truncate(time.Minute).Add(time.Minute)}
+	if w, ok := seen[k]; ok {
+		return w, nil
+	}
+	cl := r.Producer.Client()
+	w := false
+	for _, kind := range []igstaskv1.Kind{igstaskv1.Kind_KIND_PROFILE, igstaskv1.Kind_KIND_POST} {
+		topic, _ := topics.TaskTopic(kind, lane)
+		stage := "profile"
+		if kind == igstaskv1.Kind_KIND_POST {
+			stage = "post"
+		}
+		on, err := kafka.WaitingSince(ctx, cl, r.Producer.Topic(topics.CrawlerGroup(stage, lane)), k.at, r.Producer.Topic(topic))
+		if err != nil {
+			return false, err
+		}
+		w = w || on
+	}
+	if !w {
+		var retries []string
+		for _, t := range topics.RetryTopics {
+			retries = append(retries, r.Producer.Topic(t))
+		}
+		on, err := kafka.WaitingSince(ctx, cl, r.Producer.Topic(topics.RetryGroup), k.at, retries...)
+		if err != nil {
+			return false, err
+		}
+		w = on
+	}
+	seen[k] = w
+	return w, nil
 }
 
 // Tick reaps stalled jobs.
 func (r *Reaper) Tick(ctx context.Context) error {
-	rows, err := r.DB.Query(ctx, `SELECT job_id FROM jobs WHERE status IN ('running','cancelling')
-		AND created_at < now() - $1::int * interval '1 second' LIMIT 500`, int(r.After.Seconds()))
+	rows, err := r.DB.Query(ctx, `SELECT job_id, lane FROM jobs WHERE status IN ('running','cancelling')
+		AND created_at < now() - $1::int * interval '1 second' ORDER BY created_at LIMIT 2000`, int(r.After.Seconds()))
 	if err != nil {
 		return err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	type open struct {
+		ID   uuid.UUID
+		Lane int16
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[open])
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	seen := map[laneAt]bool{}
+	for _, j := range list {
+		id := j.ID
 		st, err := r.Jobs.Status(ctx, id.String())
 		if err != nil {
 			continue
@@ -98,6 +157,15 @@ func (r *Reaper) Tick(ctx context.Context) error {
 		case st.Spawned == 0:
 			final, reason = "failed", "job state lost"
 		case st.Pending > 0 && time.Since(st.LastActivity) > r.After:
+			if r.MaxWait <= 0 || time.Since(st.LastActivity) < r.MaxWait {
+				queued, err := r.waiting(ctx, igstaskv1.Lane(j.Lane), st.LastActivity, seen)
+				if err != nil {
+					return fmt.Errorf("read the queues: %w", err)
+				}
+				if queued {
+					continue
+				}
+			}
 			final, reason = "partial", "stalled with pending tasks"
 		default:
 			continue
@@ -142,6 +210,15 @@ func (r *Reaper) end(ctx context.Context, id uuid.UUID, final, reason string, st
 		}
 		if end.userPK == nil {
 			end.userPK = profilePK(ctx, tx, end.ref)
+		}
+		// As the finalizer does: a new account's ID is first known here.
+		if end.userPK != nil {
+			if _, err := tx.Exec(ctx, `UPDATE jobs SET user_pk = $2 WHERE job_id = $1 AND user_pk IS NULL`, id, end.userPK); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE profile_schedule SET user_pk = $2 WHERE last_job_id = $1 AND user_pk IS NULL`, id, end.userPK); err != nil {
+				return err
+			}
 		}
 		ended = true
 		return send(ctx, sendTimeout, func(ctx context.Context) error { return publishEnd(ctx, r.Producer, end) })

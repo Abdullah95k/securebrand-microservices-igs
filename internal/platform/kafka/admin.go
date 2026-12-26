@@ -265,6 +265,35 @@ func GroupCaughtUp(ctx context.Context, cl *kgo.Client, group string, ends kadm.
 	return caught, nil
 }
 
+// WaitingSince reports whether group has yet to finish a record of topics
+// that was produced before t. Records that retention removed don't count.
+func WaitingSince(ctx context.Context, cl *kgo.Client, group string, t time.Time, topics ...string) (bool, error) {
+	adm := kadm.NewClient(cl)
+	starts, err := adm.ListStartOffsets(ctx, topics...)
+	if err != nil {
+		return false, err
+	}
+	at, err := adm.ListOffsetsAfterMilli(ctx, t.UnixMilli(), topics...)
+	if err != nil {
+		return false, err
+	}
+	at.Each(func(lo kadm.ListedOffset) {
+		if lo.Err != nil && !errors.Is(lo.Err, kerr.UnknownTopicOrPartition) {
+			err = errors.Join(err, fmt.Errorf("%s/%d: %w", lo.Topic, lo.Partition, lo.Err))
+		}
+	})
+	if err != nil {
+		return false, err
+	}
+	at.Each(func(lo kadm.ListedOffset) {
+		if start, ok := starts.Lookup(lo.Topic, lo.Partition); ok && start.Err == nil && lo.Offset <= start.Offset {
+			delete(at[lo.Topic], lo.Partition)
+		}
+	})
+	done, err := GroupCaughtUp(ctx, cl, group, at)
+	return !done && err == nil, err
+}
+
 // EndOffsets returns the current end offsets of topics.
 func EndOffsets(ctx context.Context, cl *kgo.Client, topics ...string) (kadm.ListedOffsets, error) {
 	return kadm.NewClient(cl).ListEndOffsets(ctx, topics...)

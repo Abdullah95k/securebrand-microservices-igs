@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	dto "github.com/prometheus/client_model/go"
+	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/redisx"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/testenv"
 )
 
@@ -167,5 +169,105 @@ func TestReaperPublishes(t *testing.T) {
 	}
 	if c := cov[stalled.String()]; c.Counters["posts"] != 3 || len(c.Reasons) != 2 || c.Reasons[0].Class != "rate_limited" {
 		t.Errorf("what the stalled job did collect: %+v", c)
+	}
+}
+
+// A job whose tasks still wait in its lane's queue, or in a retry's, is not
+// stalled: the first reads of a batch of new accounts wait for hours. It is
+// once the queue has moved past its time, and after MaxWait in any case.
+func TestReaperLeavesQueuedJobs(t *testing.T) {
+	brokers := testenv.Kafka(t)
+	db := testenv.PostgresIG(t)
+	rdb := testenv.Redis(t)
+	tracker := jobs.New(rdb)
+	ctx := context.Background()
+	p, err := kafka.NewProducer(kafka.ClientConfig{Brokers: brokers, ClientID: "reaper-test", TopicPrefix: testenv.TopicPrefix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	r := &Reaper{DB: db, Jobs: tracker, Producer: p, After: 30 * time.Minute, MaxWait: 24 * time.Hour}
+	const p1, p2 = igstaskv1.Lane_LANE_P1, igstaskv1.Lane_LANE_P2
+
+	// A job of a new account with one task pending, last active idle ago.
+	job := func(ref string, lane igstaskv1.Lane, idle time.Duration) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := db.Exec(ctx, `INSERT INTO jobs (job_id, kind, lane, mode, profile_ref, params, status, created_at)
+			VALUES ($1, 'backfill', $2, 'full', $3, '{}', 'running', now() - interval '26 hours')`, id, int16(lane), ref); err != nil {
+			t.Fatal(err)
+		}
+		if err := tracker.Spawn(ctx, id.String(), "a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := rdb.Set(ctx, redisx.KeyPrefix+"{job:"+id.String()+"}:last", time.Now().Add(-idle).Unix(), time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	queue := func(topic string, age time.Duration) {
+		t.Helper()
+		rec, err := p.Record(topic, "k", &igstaskv1.Task{TaskId: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Timestamp = time.Now().Add(-age)
+		if err := p.ProduceSync(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adm := kadm.NewClient(p.Client())
+	finish := func(group string, topic string) { // the group works off what the topic holds
+		t.Helper()
+		ends, err := adm.ListEndOffsets(ctx, p.Topic(topic))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := adm.CommitAllOffsets(ctx, p.Topic(group), ends.Offsets()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick := func(want map[uuid.UUID]string) {
+		t.Helper()
+		if err := r.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for id, w := range want {
+			var s, ref string
+			if err := db.QueryRow(ctx, `SELECT status, profile_ref FROM jobs WHERE job_id = $1`, id).Scan(&s, &ref); err != nil {
+				t.Fatal(err)
+			}
+			if s != w {
+				t.Errorf("%s is %s, want %s", ref, s, w)
+			}
+		}
+	}
+	postP1, _ := topics.TaskTopic(igstaskv1.Kind_KIND_POST, p1)
+	postP2, _ := topics.TaskTopic(igstaskv1.Kind_KIND_POST, p2)
+	queue(postP2, time.Hour)     // the waiting job's own
+	queue(postP1, 5*time.Minute) // a later job's
+	waiting, lost, tooLong := job("u:waiting", p2, time.Hour), job("u:lost", p1, time.Hour), job("u:toolong", p2, 25*time.Hour)
+	if _, err := db.Exec(ctx, `INSERT INTO profile_schedule (profile_ref, last_job_id, next_run_at) VALUES ('u:waiting', $1, now())`, waiting); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO profiles (user_pk, username, author_key) VALUES (42, 'Waiting', '\x42')`); err != nil {
+		t.Fatal(err)
+	}
+	tick(map[uuid.UUID]string{waiting: "running", lost: "partial", tooLong: "partial"})
+
+	finish(topics.CrawlerGroup("post", p2), postP2)
+	queue(postP2, 5*time.Minute)
+	queue(topics.Retry5m, 58*time.Minute) // blocked at its first try
+	tick(map[uuid.UUID]string{waiting: "running"})
+
+	finish(topics.RetryGroup, topics.Retry5m)
+	tick(map[uuid.UUID]string{waiting: "partial"})
+	var onJob, onSchedule *int64
+	if err := db.QueryRow(ctx, `SELECT j.user_pk, s.user_pk FROM jobs j JOIN profile_schedule s ON s.last_job_id = j.job_id
+		WHERE j.job_id = $1`, waiting).Scan(&onJob, &onSchedule); err != nil {
+		t.Fatal(err)
+	}
+	if onJob == nil || *onJob != 42 || onSchedule == nil || *onSchedule != 42 {
+		t.Errorf("the account's ID: job %v, schedule %v, want 42 on both", onJob, onSchedule)
 	}
 }

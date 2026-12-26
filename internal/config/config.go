@@ -310,6 +310,7 @@ type Scheduler struct {
 	FinalizerInterval    time.Duration `koanf:"finalizer_interval"`
 	FinalizeTimeout      time.Duration `koanf:"finalize_timeout"`
 	ReaperAfter          time.Duration `koanf:"reaper_after"`
+	ReaperMaxWait        time.Duration `koanf:"reaper_max_wait"`
 	PartitionMonthsAhead int           `koanf:"partition_months_ahead"`
 	IncrementalOverlap   time.Duration `koanf:"incremental_overlap"`
 	// Adaptive tiers: pages registered without an explicit interval move

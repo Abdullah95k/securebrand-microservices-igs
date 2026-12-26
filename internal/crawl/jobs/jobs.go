@@ -118,6 +118,19 @@ func (t *Tracker) Done(ctx context.Context, job, taskID string, counters map[str
 	return pending, nil
 }
 
+// Touch records activity on a job whose tasks it leaves as they are (a
+// retry). A job without accounting stays without.
+func (t *Tracker) Touch(ctx context.Context, job string) error {
+	if job == "" {
+		return nil
+	}
+	err := t.r.SetXX(ctx, key(job, "last"), time.Now().Unix(), ttl).Err()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
+	return err
+}
+
 // AddCounters adds to the job's counters outside of a task (the finalizer).
 func (t *Tracker) AddCounters(ctx context.Context, job string, counters map[string]int64) error {
 	k := key(job, "counters")

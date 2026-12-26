@@ -8,8 +8,8 @@
 replicas: 3
 topics:
   # Internal work queues (securebrand.igs.task.v1.Task envelopes). Crawl
-  # tasks keep 24 h, like fbs's: a job is reaped after 30 minutes without
-  # progress, so a day covers any redelivery.
+  # tasks keep 24 h, like fbs's: a job whose tasks wait longer than that is
+  # ended (scheduler.reaper_max_wait).
   - {name: igs.task.profile.p0, partitions: 3,  retention: 24h}
   - {name: igs.task.profile.p1, partitions: 6,  retention: 24h}
   - {name: igs.task.profile.p2, partitions: 3,  retention: 24h}

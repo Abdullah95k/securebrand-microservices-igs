@@ -61,13 +61,6 @@ func Fetches(stages []string) bool {
 	})
 }
 
-// Consumer groups. They differ from the copied Facebook crawler's, which
-// shares the cluster in tests.
-const (
-	groupCrawler = "igs-ig-crawler-"
-	groupRelay   = "igs-ig-retry-relay"
-)
-
 // Crawler is a configured igs crawler process.
 type Crawler struct {
 	Deps        *stage.Deps
@@ -265,7 +258,7 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 	for _, s := range stages {
 		if s == "retry" {
 			relay := &stage.RetryRelay{Producer: producer}
-			cons, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: groupRelay,
+			cons, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: topics.RetryGroup,
 				Topics: topics.RetryTopics, MaxInflight: 64, MaxInflightPerPartition: 1, DrainTimeout: 5 * time.Second}, relay.Handle)
 			if err != nil {
 				return nil, err
@@ -292,7 +285,7 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 			}
 			topic, _ := topics.TaskTopic(kind, lane)
 			cons, err := kafka.NewConsumer(kafka.ConsumerConfig{
-				ClientConfig: kcfg, Group: groupCrawler + s + "-" + topics.LaneName(lane), Topics: []string{topic},
+				ClientConfig: kcfg, Group: topics.CrawlerGroup(s, lane), Topics: []string{topic},
 				MaxInflight: n, MaxInflightPerPartition: cfg.Crawler.MaxInflightPerPartition, DrainTimeout: drain, Slots: shared,
 			}, worker.Handle)
 			if err != nil {
