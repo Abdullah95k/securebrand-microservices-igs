@@ -237,7 +237,11 @@ scheduler:
   jitter: 0.1
   finalizer_interval: 2s
   finalize_timeout: 10m
+  # A job without progress for reaper_after is ended, unless its tasks may
+  # still be waiting in their lane's queue: then after reaper_max_wait, as
+  # long as the crawl queues keep a task (configs/ig/topics.yaml).
   reaper_after: 30m
+  reaper_max_wait: 24h
   partition_months_ahead: 3
   incremental_overlap: 24h
   # Adaptive tiers for pages registered without schedule.interval_hours:

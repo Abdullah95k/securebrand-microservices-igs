@@ -262,6 +262,7 @@ Important settings and their defaults (`ig:` section):
 | `crawler.max_attempts` | 5 (`max_total_attempts` 50) |
 | `lease_ttl` | 120s |
 | `scheduler.reaper_after` | 30m |
+| `scheduler.reaper_max_wait` | 24h |
 
 **Secrets (names only).** All are read from environment variables or files mounted from Kubernetes secrets:
 - `IGS_POSTGRES__DSN` and `IGS_POSTGRES__READ_DSN`;
@@ -456,7 +457,7 @@ Are any logged?
   - A task retries through the 30 s and 5 min retry topics, at most 5 times (`max_attempts`) and 50 times in all across yields (`max_total_attempts`). Then it goes to `igs.task.dlq`.
   - Persister failures go to `igs.persist.dlq`.
   - `igsctl dlq replay` re-queues tasks under new IDs that rejoin their running job.
-- **Stuck jobs.** The reaper ends jobs with no progress for 30 min (`scheduler.reaper_after`) and cancels their remaining tasks. Each one is published on `ig.job.v1` and `collection.coverage.v1` (reason class `stalled`), and counted in `igs_jobs_total`.
+- **Stuck jobs.** The reaper ends jobs with no progress for 30 min (`scheduler.reaper_after`), unless their tasks still wait in the queue; then after 24 h (`scheduler.reaper_max_wait`). It cancels no task: one that turns up later still runs. Each one is published on `ig.job.v1` and `collection.coverage.v1` (reason class `stalled`), and counted in `igs_jobs_total`.
 - **Events before the end.** The finalizer and the reaper end a job only once Kafka has taken its events (5 seconds at most per try); until then it stays `running` and a later tick tries again, with the same event IDs.
 - **Circuit breakers:**
   - per proxy bucket (`tier|host:port`, or the /24 for static IPs);

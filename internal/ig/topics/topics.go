@@ -82,6 +82,15 @@ const (
 // finalizer waits for the persister to catch up on exactly these.
 var Entity = []string{Profile, Post, PostMetrics, Comment, Media, Highlight}
 
+// RetryGroup is the retry relay's consumer group, and CrawlerGroup the one
+// that runs a stage's tasks (profile or post) of a lane. They differ from
+// the copied Facebook crawler's, which shares the cluster in tests.
+const RetryGroup = "igs-ig-retry-relay"
+
+func CrawlerGroup(stage string, lane igstaskv1.Lane) string {
+	return "igs-ig-crawler-" + stage + "-" + LaneName(lane)
+}
+
 // RetryTopics are consumed by the retry relay.
 var RetryTopics = []string{Retry30s, Retry5m}
 

@@ -257,6 +257,11 @@ func (w *Worker) toRetry(ctx context.Context, t *igstaskv1.Task, delay string) e
 	if err != nil {
 		return err
 	}
+	// The reaper goes by the job's last activity to tell whether its tasks
+	// are still queued: this one is queued anew.
+	if err := w.D.Jobs.Touch(ctx, t.JobId); err != nil {
+		slog.Debug("jobs: touch", "job", t.JobId, "err", err)
+	}
 	return w.D.Producer.ProduceSync(ctx, rec)
 }
 
