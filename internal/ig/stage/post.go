@@ -20,6 +20,8 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/detect"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/graphql"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // incrementalOlderStop: a scheduled (incremental) read of a post's
@@ -61,6 +63,11 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 		st.Cursor = t.Cursor
 	}
 	first := t.Seq == 0 && st.Pages == 0 && st.Cursor == "" && st.Extra["page"] == ""
+	// The page's time, once an earlier try read the page: the grid knows a
+	// post's time only from its pk, up to a minute off.
+	if u := atoi64(st.Extra["taken"]); u > 0 {
+		sc.TakenAt = timestamppb.New(time.Unix(u, 0))
+	}
 	createdUnix := int64(0)
 	if sc.TakenAt != nil {
 		createdUnix = sc.TakenAt.Seconds
@@ -153,6 +160,16 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 				return out
 			}
 			embedded = res.Comments
+			// From here on the post has one time, the page's, whatever the
+			// task said: the post, its comments and their counts are stored
+			// under it.
+			if res.Post.TakenAt != nil {
+				sc.TakenAt, createdUnix = res.Post.TakenAt, res.Post.TakenAt.Seconds
+				if st.Extra == nil {
+					st.Extra = map[string]string{}
+				}
+				st.Extra["taken"] = itoa(createdUnix)
+			}
 			if res.Post.CommentCount != nil {
 				sc.ReportedCommentCount = *res.Post.CommentCount
 			}
@@ -502,6 +519,9 @@ func (s *PostStage) unavailable(ctx context.Context, t *igstaskv1.Task, sc *igst
 	k, known := d.storedKind(ctx, sc.MediaPk)
 	if !known {
 		k = storedKind{MediaType: sc.MediaType, ProductType: sc.ProductType, Permalink: sc.Permalink}
+	}
+	if known {
+		sc.TakenAt = timestamppb.New(k.TakenAt)
 	}
 	if k.Reason != reason {
 		b := d.Producer.NewBatch()

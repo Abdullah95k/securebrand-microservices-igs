@@ -539,9 +539,15 @@ func (f *Finalizer) missing(ctx context.Context, job string, p jobs.Pass) ([]*ig
 		return nil, nil
 	}
 	metrics.DeletionChecks.WithLabelValues("checked").Inc()
+	// The post's comments are stored under its own time, which the read may
+	// have known only from the post's pk.
+	taken := p.PostCreated
+	if err := f.DB.QueryRow(ctx, `SELECT taken_at FROM post_index WHERE media_pk = $1`, p.PostID).Scan(&taken); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
 	rows, err := f.DB.Query(ctx, `SELECT comment_pk, owner_pk, created_at FROM comments
 		WHERE taken_at = $1 AND media_pk = $2 AND depth = 0 AND status = 'visible' AND NOT redacted
-		  AND first_seen_at < $3`, p.PostCreated, p.PostID, p.Start)
+		  AND first_seen_at < $3`, taken, p.PostID, p.Start)
 	if err != nil {
 		return nil, err
 	}
@@ -554,7 +560,7 @@ func (f *Finalizer) missing(ctx context.Context, job string, p jobs.Pass) ([]*ig
 			return nil, err
 		}
 		if _, ok := seen[id]; !ok {
-			c := &igv1.Comment{CommentPk: id, MediaPk: p.PostID, OwnerPk: owner, PostTakenAt: timestamppb.New(p.PostCreated)}
+			c := &igv1.Comment{CommentPk: id, MediaPk: p.PostID, OwnerPk: owner, PostTakenAt: timestamppb.New(taken)}
 			if created != nil {
 				c.CreatedAt = timestamppb.New(*created)
 			}

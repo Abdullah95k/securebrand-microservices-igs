@@ -499,6 +499,7 @@ type storedKind struct {
 	MediaType   igv1.MediaType
 	ProductType string
 	Permalink   string
+	TakenAt     time.Time
 }
 
 // storedKind returns a stored post's kind; ok is false when it is not
@@ -509,9 +510,9 @@ func (d *Deps) storedKind(ctx context.Context, mediaPK int64) (k storedKind, ok 
 	}
 	var typ int32
 	err := d.DB.QueryRow(ctx, `SELECT CASE WHEN p.status = 'unavailable' THEN coalesce(p.status_reason, '') ELSE '' END, p.media_type,
-			coalesce(p.product_type, ''), coalesce(p.permalink, '')
+			coalesce(p.product_type, ''), coalesce(p.permalink, ''), p.taken_at
 		FROM posts p JOIN post_index i ON i.media_pk = p.media_pk AND i.taken_at = p.taken_at WHERE p.media_pk = $1`,
-		mediaPK).Scan(&k.Reason, &typ, &k.ProductType, &k.Permalink)
+		mediaPK).Scan(&k.Reason, &typ, &k.ProductType, &k.Permalink, &k.TakenAt)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
 			slog.Warn("post: stored kind not read", "err", err)

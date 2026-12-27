@@ -103,6 +103,7 @@ func TestReelCommentsAfterItsCountGrew(t *testing.T) {
 	if u := count(t, s, `SELECT coalesce((counters->>'posts_unchanged')::int, 0) FROM jobs ORDER BY created_at DESC LIMIT 1`); u == 0 {
 		t.Error("a check without new comments read them again")
 	}
+	checkOneTime(t, s)
 }
 
 // comments waits until want of a post's comments are stored.

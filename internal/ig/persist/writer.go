@@ -200,7 +200,7 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 	posts = latest(posts, func(p *igv1.Post) string { return strconv.FormatInt(p.MediaPk, 10) })
 	start := time.Now()
 	var rows [][]any
-	var gone, walled []*igv1.Post
+	var visible, gone, walled []*igv1.Post
 	var months []time.Time
 	var owners [][]any
 	for _, p := range posts {
@@ -217,6 +217,7 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 			continue
 		}
 		rows = append(rows, postRow(p))
+		visible = append(visible, p)
 		months = append(months, p.TakenAt.AsTime())
 		owners = append(owners, []any{p.MediaPk, p.OwnerPk, "owner"})
 		for _, c := range p.Coauthors {
@@ -236,8 +237,15 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 			if err := lockPosts(ctx, tx, locked); err != nil {
 				return err
 			}
+			stored, err := postTimes(ctx, tx, locked)
+			if err != nil {
+				return err
+			}
 			if len(rows) > 0 {
 				if err := copyTemp(ctx, tx, "tmp_posts", "posts", postCols, rows); err != nil {
+					return err
+				}
+				if err := settleTimes(ctx, tx, visible, stored); err != nil {
 					return err
 				}
 				// A newer sighting with another caption: the old one is kept
@@ -289,9 +297,17 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 					return err
 				}
 			}
+			// A post gone or walled was seen in a list only, which knows its
+			// time from its pk: a stored one keeps its own.
+			at := func(p *igv1.Post) time.Time {
+				if t, ok := stored[p.MediaPk]; ok {
+					return t
+				}
+				return p.TakenAt.AsTime()
+			}
 			for _, p := range gone {
 				tag, err := tx.Exec(ctx, `UPDATE posts SET status = 'unavailable', status_reason = $4, last_seen_at = $3
-					WHERE taken_at = $1 AND media_pk = $2 AND last_seen_at <= $3`, p.TakenAt.AsTime(), p.MediaPk, observed(p.Obs),
+					WHERE taken_at = $1 AND media_pk = $2 AND last_seen_at <= $3`, at(p), p.MediaPk, observed(p.Obs),
 					nilIfEmpty(p.StatusReason))
 				if err != nil {
 					return err
@@ -306,7 +322,7 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 				tag, err := tx.Exec(ctx, `INSERT INTO posts AS t (`+strings.Join(postCols, ",")+`) VALUES (`+strings.Join(ph, ",")+`)
 					ON CONFLICT (taken_at, media_pk) DO UPDATE SET status = 'unavailable', status_reason = EXCLUDED.status_reason,
 						last_seen_at = EXCLUDED.last_seen_at
-					WHERE t.last_seen_at <= EXCLUDED.last_seen_at`, postRow(p)...)
+					WHERE t.last_seen_at <= EXCLUDED.last_seen_at`, append([]any{at(p)}, postRow(p)[1:]...)...)
 				if err != nil {
 					return err
 				}
@@ -316,11 +332,11 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 						comment_count = m.comment_count, play_count = m.play_count
 					FROM (SELECT like_count, comment_count, play_count, counts_hidden FROM post_metrics
 						WHERE media_pk = $2 ORDER BY captured_at DESC LIMIT 1) m
-					WHERE p.taken_at = $1 AND p.media_pk = $2 AND p.status_reason = 'login_wall'`, p.TakenAt.AsTime(), p.MediaPk); err != nil {
+					WHERE p.taken_at = $1 AND p.media_pk = $2 AND p.status_reason = 'login_wall'`, at(p), p.MediaPk); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(ctx, `INSERT INTO post_index (media_pk, owner_pk, taken_at, shortcode) VALUES ($1, $2, $3, $4)
-					ON CONFLICT DO NOTHING`, p.MediaPk, p.OwnerPk, p.TakenAt.AsTime(), p.Shortcode); err != nil {
+					ON CONFLICT DO NOTHING`, p.MediaPk, p.OwnerPk, at(p), p.Shortcode); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(ctx, `INSERT INTO post_owners (media_pk, user_pk, role) VALUES ($1, $2, 'owner')
@@ -383,16 +399,13 @@ func (w *Writer) Metrics(ctx context.Context, ms []*igv1.PostMetrics) error {
 		}
 		cur.CountsHidden = m.CountsHidden
 		cur.CapturedAt = m.CapturedAt
-		if cur.TakenAt == nil {
-			cur.TakenAt = m.TakenAt
-		}
 	}
 	rows := make([][]any, 0, len(order))
 	var days []time.Time
 	for _, pk := range order {
 		m := merged[pk]
 		at := m.CapturedAt.AsTime()
-		rows = append(rows, []any{m.MediaPk, at, m.OwnerPk, m.LikeCount, m.CommentCount, m.PlayCount, m.CountsHidden, ts(m.TakenAt)})
+		rows = append(rows, []any{m.MediaPk, at, m.OwnerPk, m.LikeCount, m.CommentCount, m.PlayCount, m.CountsHidden})
 		days = append(days, at)
 	}
 	var written int64
@@ -400,11 +413,11 @@ func (w *Writer) Metrics(ctx context.Context, ms []*igv1.PostMetrics) error {
 		written = 0
 		return pgx.BeginFunc(ctx, w.DB, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `CREATE TEMP TABLE tmp_pm (media_pk bigint, captured_at timestamptz, owner_pk bigint,
-				like_count bigint, comment_count bigint, play_count bigint, counts_hidden boolean, taken_at timestamptz) ON COMMIT DROP`); err != nil {
+				like_count bigint, comment_count bigint, play_count bigint, counts_hidden boolean) ON COMMIT DROP`); err != nil {
 				return err
 			}
 			if _, err := tx.CopyFrom(ctx, pgx.Identifier{"tmp_pm"}, []string{"media_pk", "captured_at", "owner_pk", "like_count",
-				"comment_count", "play_count", "counts_hidden", "taken_at"}, pgx.CopyFromRows(rows)); err != nil {
+				"comment_count", "play_count", "counts_hidden"}, pgx.CopyFromRows(rows)); err != nil {
 				return err
 			}
 			// Carry the newest stored counts into what a sample lacks.
@@ -432,8 +445,8 @@ func (w *Writer) Metrics(ctx context.Context, ms []*igv1.PostMetrics) error {
 					like_count = CASE WHEN m.counts_hidden THEN NULL ELSE COALESCE(m.like_count, p.like_count) END,
 					comment_count = COALESCE(m.comment_count, p.comment_count),
 					play_count = COALESCE(m.play_count, p.play_count)
-				FROM tmp_pm m
-				WHERE m.taken_at IS NOT NULL AND p.taken_at = m.taken_at AND p.media_pk = m.media_pk
+				FROM tmp_pm m JOIN post_index i ON i.media_pk = m.media_pk
+				WHERE p.taken_at = i.taken_at AND p.media_pk = m.media_pk
 				  AND (p.last_seen_at <= m.captured_at
 				   -- A walled post's row has no counts of its own: the newest
 				   -- sample (from the reels tab) gives them, whenever it comes.
@@ -480,7 +493,6 @@ func (w *Writer) Comments(ctx context.Context, cs []*igv1.Comment) error {
 	start := time.Now()
 	rows := make([][]any, 0, len(cs))
 	var months []time.Time
-	var postTaken []time.Time
 	var postMedia []int64
 	authors := map[string][]any{}
 	for _, c := range cs {
@@ -488,7 +500,7 @@ func (w *Writer) Comments(ctx context.Context, cs []*igv1.Comment) error {
 			continue
 		}
 		months = append(months, c.PostTakenAt.AsTime())
-		postTaken, postMedia = append(postTaken, c.PostTakenAt.AsTime()), append(postMedia, c.MediaPk)
+		postMedia = append(postMedia, c.MediaPk)
 		rows = append(rows, commentRow(c))
 		if a := c.Author; a != nil && len(a.AuthorKey) > 0 && !c.Redacted && a.ErasedId == "" {
 			seen := observed(c.Obs)
@@ -508,6 +520,9 @@ func (w *Writer) Comments(ctx context.Context, cs []*igv1.Comment) error {
 				return err
 			}
 			if err := copyTemp(ctx, tx, "tmp_comments", "comments", commentCols, rows); err != nil {
+				return err
+			}
+			if err := settleCommentTimes(ctx, tx, postMedia); err != nil {
 				return err
 			}
 			// Before the upsert overwrites them: the text an edit replaced, and
@@ -560,7 +575,7 @@ func (w *Writer) Comments(ctx context.Context, cs []*igv1.Comment) error {
 			if err := r.Err(); err != nil {
 				return err
 			}
-			if err := recount(ctx, tx, postTaken, postMedia); err != nil {
+			if err := recount(ctx, tx, postMedia); err != nil {
 				return err
 			}
 			if len(authors) == 0 {
@@ -618,15 +633,17 @@ func MarkDeleted(ctx context.Context, db *pgxpool.Pool, cs []*igv1.Comment) (int
 		if err := lockPosts(ctx, tx, media); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE comments c SET status = 'deleted', deleted_at = d.at
-			FROM unnest($1::timestamptz[], $2::bigint[], $3::bigint[], $4::timestamptz[]) AS d(taken, media, id, at)
-			WHERE c.taken_at = d.taken AND c.media_pk = d.media AND c.comment_pk = d.id
-			  AND c.status = 'visible' AND NOT c.redacted AND c.last_seen_at < d.at`, taken, media, ids, at)
-		if err != nil {
+		// Under the post's own time, and under the one its pk gives, where a
+		// second row of the comment may stand (pkTimes).
+		if err := tx.QueryRow(ctx, `WITH gone AS (UPDATE comments c SET status = 'deleted', deleted_at = d.at
+			FROM (SELECT coalesce(i.taken_at, x.event) AS taken, x.* FROM unnest($1::timestamptz[], $2::bigint[], $3::bigint[], $4::timestamptz[],
+				$5::timestamptz[]) AS x(event, media, id, at, pk) LEFT JOIN post_index i ON i.media_pk = x.media) AS d
+			WHERE c.taken_at = ANY(ARRAY[d.taken, d.pk]) AND c.media_pk = d.media AND c.comment_pk = d.id
+			  AND c.status = 'visible' AND NOT c.redacted AND c.last_seen_at < d.at RETURNING c.comment_pk)
+			SELECT count(DISTINCT comment_pk) FROM gone`, taken, media, ids, at, pkTimes(media)).Scan(&n); err != nil {
 			return err
 		}
-		n = tag.RowsAffected()
-		return recount(ctx, tx, taken, media)
+		return recount(ctx, tx, media)
 	})
 	if err != nil {
 		return 0, err
@@ -652,15 +669,15 @@ func lockPosts(ctx context.Context, tx pgx.Tx, media []int64) error {
 // recount sets posts.comments_collected, a post's visible top-level
 // comments stored, for the posts given (REQ-008 fix 15). A post not stored
 // yet is counted by the finalizer at the job's end.
-func recount(ctx context.Context, tx pgx.Tx, taken []time.Time, media []int64) error {
+func recount(ctx context.Context, tx pgx.Tx, media []int64) error {
 	if len(media) == 0 {
 		return nil
 	}
 	_, err := tx.Exec(ctx, `UPDATE posts p SET comments_collected = n.n
-		FROM (SELECT d.taken, d.media, (SELECT count(*) FROM comments c WHERE c.taken_at = d.taken AND c.media_pk = d.media
+		FROM (SELECT i.taken_at, i.media_pk, (SELECT count(*) FROM comments c WHERE c.taken_at = i.taken_at AND c.media_pk = i.media_pk
 				AND c.depth = 0 AND c.status = 'visible') AS n
-			FROM (SELECT DISTINCT * FROM unnest($1::timestamptz[], $2::bigint[])) AS d(taken, media)) n
-		WHERE p.taken_at = n.taken AND p.media_pk = n.media AND p.comments_collected IS DISTINCT FROM n.n`, taken, media)
+			FROM post_index i WHERE i.media_pk = ANY($1)) n
+		WHERE p.taken_at = n.taken_at AND p.media_pk = n.media_pk AND p.comments_collected IS DISTINCT FROM n.n`, media)
 	return err
 }
 

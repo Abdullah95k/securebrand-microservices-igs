@@ -234,7 +234,7 @@ func TestProbePostedAtAndAgeLimit(t *testing.T) {
 		t.Fatalf("grid %+v, %d posts", got.Grid, len(got.Posts))
 	}
 	for i, x := range got.Posts {
-		if d := x.PostedAt.Sub(p.Posts[i].TakenAt); d < -time.Second || d > time.Second {
+		if d := x.PostedAt.Sub(p.Posts[i].TakenAt); d < -time.Minute || d > time.Minute {
 			t.Fatalf("post %d posted %s, taken %s", i, x.PostedAt, p.Posts[i].TakenAt)
 		}
 	}
@@ -709,7 +709,7 @@ func TestProbeReels(t *testing.T) {
 				for k, r := range got.Reels {
 					w := want[k]
 					if r.Shortcode != w.Code || r.Plays == nil || *r.Plays != w.Plays || *r.Likes != w.Likes || *r.Comments != int64(len(w.Comments)) ||
-						!r.PostedAt.Equal(w.TakenAt) {
+						r.PostedAt.Sub(w.TakenAt).Abs() > time.Minute {
 						t.Fatalf("reel %s: %+v, want plays %d likes %d", r.Shortcode, r, w.Plays, w.Likes)
 					}
 				}

@@ -738,7 +738,10 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	for _, it := range res.Items {
 		taken := time.Time{}
 		if it.TakenAt != nil {
-			taken = it.TakenAt.AsTime()
+			// Whole seconds, as the watermark: with the milliseconds of its
+			// pk the newest post is newer than its own watermark, and was
+			// read again on every scheduled visit.
+			taken = it.TakenAt.AsTime().Truncate(time.Second)
 		}
 		if it.Pinned {
 			// Pinned posts come first though older: they never end the

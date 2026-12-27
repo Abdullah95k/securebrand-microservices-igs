@@ -20,6 +20,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/fakeig"
 	igapp "github.com/abdullah95k/securebrand-microservices-igs/internal/ig/app"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/igtest"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
@@ -451,6 +452,27 @@ func checkTruth(t *testing.T, s *Stack, truth fakeig.ProfileTruth) {
 	if err := db.QueryRow(ctx, `SELECT state FROM crawl_cursors WHERE scope_type = 'profile_grid' AND scope_id = $1`, truth.PK).Scan(&state); err != nil || state != "complete" {
 		t.Errorf("%s: grid cursor %q %v", truth.Username, state, err)
 	}
+	checkOneTime(t, s)
+}
+
+// checkOneTime: every post stands once, every comment once and under its
+// post's time, and each visible post's comments are all counted.
+func checkOneTime(t *testing.T, s *Stack) {
+	t.Helper()
+	var posts, twice, elsewhere, miscounted int
+	if err := s.DB.QueryRow(context.Background(), `SELECT
+		(SELECT count(*) FROM posts p JOIN post_index i USING (media_pk) WHERE p.taken_at <> i.taken_at),
+		(SELECT count(*) - count(DISTINCT comment_pk) FROM comments),
+		(SELECT count(*) FROM comments c JOIN post_index i USING (media_pk) WHERE c.taken_at <> i.taken_at),
+		(SELECT count(*) FROM posts p WHERE status = 'visible' AND kind <> 'highlight' AND comments_collected IS DISTINCT FROM
+			(SELECT count(*) FROM comments c WHERE c.media_pk = p.media_pk AND c.depth = 0 AND c.status = 'visible'))`).
+		Scan(&posts, &twice, &elsewhere, &miscounted); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 0 || twice != 0 || elsewhere != 0 || miscounted != 0 {
+		t.Errorf("%d posts under a second time, %d comments stored twice, %d not under their post's time, %d posts miscount theirs",
+			posts, twice, elsewhere, miscounted)
+	}
 }
 
 func checkComments(t *testing.T, s *Stack, user string, pt fakeig.PostTruth) {
@@ -539,8 +561,8 @@ func TestIncrementalReadsNewPosts(t *testing.T) {
 	}
 	var newest time.Time
 	if err := s.DB.QueryRow(context.Background(), `SELECT newest_seen_at FROM crawl_cursors WHERE scope_type = 'profile_grid' AND scope_id = $1`,
-		p.PK).Scan(&newest); err != nil || !newest.Equal(added[0].TakenAt) {
-		t.Errorf("grid watermark %s %v, want the newest post's %s", newest, err, added[0].TakenAt)
+		p.PK).Scan(&newest); err != nil || !newest.Equal(parse.TakenAtFromPK(strconv.FormatInt(added[0].PK, 10)).Truncate(time.Second)) {
+		t.Errorf("grid watermark %s %v, want the time in the newest post's pk (page: %s)", newest, err, added[0].TakenAt)
 	}
 	_ = newPosts
 }
