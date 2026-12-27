@@ -144,4 +144,5 @@ func TestCommentDeletions(t *testing.T) {
 	if err := s.DB.QueryRow(ctx, `SELECT rechecked_at FROM posts WHERE media_pk = $1`, older).Scan(&again); err != nil || !again.Equal(rechecked) {
 		t.Errorf("older post re-read again: %s, was %s (%v)", again, rechecked, err)
 	}
+	checkOneTime(t, s)
 }

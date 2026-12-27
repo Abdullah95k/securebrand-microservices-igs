@@ -299,9 +299,9 @@ func (p *Planner) dueRechecks(ctx context.Context, userPK int64) ([]recheck, err
 // check just short of then_every isn't put off to the next.
 func (p *Planner) dueRefreshes(ctx context.Context, userPK int64, hot bool, interval int) ([]dispatch.PostRoot, []int64, error) {
 	g := p.Cfg.IG.Schedule
-	rows, err := p.DB.Query(ctx, `SELECT r.media_pk, i.shortcode, r.taken_at, r.last_comment_count, p.permalink, p.comment_count
+	rows, err := p.DB.Query(ctx, `SELECT r.media_pk, i.shortcode, i.taken_at, r.last_comment_count, p.permalink, p.comment_count
 		FROM post_refresh r JOIN post_index i ON i.media_pk = r.media_pk
-		LEFT JOIN posts p ON p.taken_at = r.taken_at AND p.media_pk = r.media_pk
+		LEFT JOIN posts p ON p.taken_at = i.taken_at AND p.media_pk = r.media_pk
 		WHERE r.user_pk = $1 AND r.taken_at > now() - $2::int * interval '1 second'
 			AND CASE WHEN NOT $4 THEN r.next_refresh_at <= now()
 				WHEN r.taken_at > now() - $5::int * interval '1 second' THEN true

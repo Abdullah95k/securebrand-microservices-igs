@@ -165,7 +165,7 @@ var grants = map[string]map[string][]string{
 		"highlights":        {"SELECT", "INSERT", "UPDATE"},
 		"media":             {"SELECT", "INSERT", "UPDATE"},
 		"post_edits":        {"SELECT", "INSERT"},
-		"post_index":        {"SELECT", "INSERT"},
+		"post_index":        {"SELECT", "INSERT", "UPDATE"},
 		"post_metrics":      {"SELECT", "INSERT"},
 		"post_owners":       {"SELECT", "INSERT"},
 		"posts":             {"SELECT", "INSERT", "UPDATE"},

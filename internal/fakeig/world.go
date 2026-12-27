@@ -233,7 +233,7 @@ func (w *World) pk() int64 { w.nextPK += 1 + w.r.Int64N(1000); return w.nextPK }
 // makePost generates post j of profile i (j picks the derived fields).
 func (w *World) makePost(p *Profile, i, j int, taken time.Time) *Post {
 	r, s := w.r, w.spec
-	post := &Post{PK: MediaPK(taken, r.Int64N(1<<23)), MediaType: []int{1, 2, 8}[r.IntN(3)], Caption: fmt.Sprintf("synthetic caption %d", j+1),
+	post := &Post{PK: postPK(taken, r.Int64N(1<<23)), MediaType: []int{1, 2, 8}[r.IntN(3)], Caption: fmt.Sprintf("synthetic caption %d", j+1),
 		TakenAt: taken, Likes: r.Int64N(5000), Owner: p}
 	post.Code = shortcode(post.PK)
 	post.ProductType = map[int]string{1: "feed", 2: "clips", 8: "carousel_container"}[post.MediaType]
@@ -347,7 +347,7 @@ func (w *World) AddProfile(ps ProfileSpec) *Profile {
 	if !ps.Private {
 		for j, c := range ps.Captions {
 			taken := Epoch.Add(-time.Duration(j) * 24 * time.Hour)
-			post := &Post{PK: MediaPK(taken, w.r.Int64N(1<<23)), MediaType: 1, ProductType: "feed", Caption: c, TakenAt: taken, Owner: p}
+			post := &Post{PK: postPK(taken, w.r.Int64N(1<<23)), MediaType: 1, ProductType: "feed", Caption: c, TakenAt: taken, Owner: p}
 			post.Code = shortcode(post.PK)
 			if j < len(ps.Comments) {
 				for k, cs := range ps.Comments[j] {
@@ -389,6 +389,13 @@ func (w *World) Post(pk int64) *Post {
 // milliseconds since it in its bits above the 23rd (checked against the
 // post pages' taken_at in the owner's probe run, 2026-10-31).
 const IDEpochMs = 1314220021721
+
+// postPK is the pk of a post whose page says taken. As on Instagram, the
+// time in the pk has milliseconds and is up to a minute off the page's,
+// which has whole seconds.
+func postPK(taken time.Time, low int64) int64 {
+	return MediaPK(taken.Add(time.Duration(1+low%45_000)*time.Millisecond), low)
+}
 
 // MediaPK builds a pk the way Instagram's encode their creation time.
 func MediaPK(t time.Time, low int64) int64 {
