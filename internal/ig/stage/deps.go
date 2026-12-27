@@ -100,6 +100,9 @@ type Outcome struct {
 	// Park: a Retry that is no fault of the task (every exit rests). It
 	// waits without counting a stall toward ig's max_attempts.
 	Park bool
+	// Elsewhere: a Retry that asks another exit for the same page, at once
+	// when one is free.
+	Elsewhere bool
 	// FollowUps are new streams to start once this task released its lease.
 	FollowUps []*igstaskv1.Task
 }

@@ -12,6 +12,7 @@
 //	igsctl dlq replay [--reason R] [--max N] [--persist]
 //	igsctl discovery keywords seed|import --file F|list|enable ID|disable ID   the shared Iraq place list
 //	igsctl raw shapes [--query post_page] [--since 24h]   the structure of responses igs could not read; prints no content
+//	igsctl raw lists [--since 72h] [--compare 40]         the structure of the answers about accounts whose list of posts is empty, beside accounts with posts; prints no content
 //	igsctl health                          what to check first: schedule, jobs, last data, exits, lag (exit 1 when BAD)
 package main
 
@@ -45,6 +46,7 @@ commands:
   profiles tier --file accounts.txt (--tier hot|warm|long_tail|auto | --interval 30m)
   profiles pause --file accounts.txt | profiles resume --file accounts.txt
   raw shapes [--query post_page] [--since 24h] [--max 200] [--compare 40]
+  raw lists [--since 72h] [--compare 40]
   health`)
 	os.Exit(2)
 }
@@ -96,6 +98,8 @@ func main() {
 		err = profilesImport(ctx, cfg, rest)
 	case "raw shapes":
 		err = rawShapes(ctx, cfg, rest)
+	case "raw lists":
+		err = rawLists(ctx, cfg, rest)
 	case "health ":
 		err = healthCmd(ctx, cfg)
 	case "profiles tier":

@@ -212,7 +212,7 @@ func (s *ProfileStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 			return Outcome{Result: Fail, Reason: "unknown phase " + phase, Counters: c}
 		}
 		if out != nil {
-			if d.failover(ctx, "profile", &id, *out, &hops) {
+			if d.failover(ctx, "profile", &id, *out, &hops) || (out.Elsewhere && d.elsewhere(ctx, "profile", &id, "list_unsure", c, &hops)) {
 				if o := boot(); o != nil {
 					return *o
 				}
@@ -696,6 +696,22 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	if st.Extra["user_id"] == "" {
 		st.Extra["user_id"] = res.UserID
 	}
+	if empty := cur == "" && len(res.Items) == 0; res.Ends() && (res.Broken || empty) {
+		// The list ends here with an error beside it, or holds nothing at
+		// all: one answer doesn't settle that (an account whose list came
+		// back empty twice showed its posts to a visitor elsewhere).
+		if o := s.unsure(ctx, t, st, c, "list", id, res.Broken); o != nil {
+			return o
+		}
+		if res.Broken {
+			c["timelines_truncated"]++
+			return s.endGrid(ctx, t, sc, st, c, "error")
+		}
+		c["pages_fetched"]++
+		st.Extra["empty"] = "1"
+		return s.endGrid(ctx, t, sc, st, c, "empty")
+	}
+	settle(st, "list")
 	watermark := s.watermarkFor(ctx, t, sc)
 	now := d.now()
 	var maxAge time.Time
@@ -766,6 +782,32 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	return nil
 }
 
+// unsure is an answer whose list may not end where it says: what (a key of
+// the checkpoint) is asked once more through another exit. It returns nil
+// when a second exit answered the same, or the third look did.
+func (s *ProfileStage) unsure(ctx context.Context, t *igstaskv1.Task, st *checkpoint.State, c map[string]int64, what string,
+	id *session.Identity, broken bool) *Outcome {
+	why := "empty"
+	if broken {
+		why = "an error beside it"
+	}
+	if confirm(st, what, id.Endpoint.Exit()) {
+		slog.Info("profile: "+what+" settled", plog.Account(t.GetProfile().GetUserPk(), t.GetProfile().GetProfileRef()), "as", why)
+		settle(st, what)
+		return nil
+	}
+	_ = s.D.saveCkpt(ctx, t, *st, c)
+	o := retry(t, st.Cursor, "30s", what+": "+why+", to be confirmed on another exit", c)
+	o.Elsewhere = true
+	return &o
+}
+
+// settle forgets the looks counted for what.
+func settle(st *checkpoint.State, what string) {
+	delete(st.Extra, what)
+	delete(st.Extra, what+"_exit")
+}
+
 // endGrid records the grid pass and moves on to the reels tab (or the end).
 func (s *ProfileStage) endGrid(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1.ProfileScope, st *checkpoint.State,
 	c map[string]int64, why string) *Outcome {
@@ -778,7 +820,7 @@ func (s *ProfileStage) endGrid(ctx context.Context, t *igstaskv1.Task, sc *igsta
 		oldest = time.Unix(o, 0).UTC()
 	}
 	state := "complete"
-	if why == "wall" || why == "cap" {
+	if why == "wall" || why == "cap" || why == "error" {
 		state = "truncated"
 	}
 	if err := s.D.saveWatermark(ctx, sc.UserPk, newest, oldest, state, why, t.Mode == commonv1.CrawlMode_CRAWL_MODE_FULL); err != nil {
@@ -829,6 +871,14 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 		o := classOutcome(t, detect.SchemaDrift, fmt.Sprint(rep.Missing), st.Cursor, c)
 		return &o
 	}
+	broken := res.Broken && res.Ends()
+	if broken {
+		if o := s.unsure(ctx, t, st, c, "reels_list", id, true); o != nil {
+			return o
+		}
+	} else {
+		settle(st, "reels_list")
+	}
 	var maxAge time.Time
 	if a := t.Limits.GetMaxAgeSeconds(); a > 0 {
 		maxAge = d.now().Add(-time.Duration(a) * time.Second)
@@ -869,7 +919,9 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 		if full {
 			c["reels_full_passes"]++
 		}
-		if err := d.saveReelsPass(ctx, sc.UserPk, full); err != nil {
+		// A tab that broke off, or one of an account whose posts didn't
+		// show, wasn't read in full: the next visit tries again.
+		if err := d.saveReelsPass(ctx, sc.UserPk, full && !broken && st.Extra["empty"] == ""); err != nil {
 			slog.Warn("profile: reels cursor", plog.Account(sc.UserPk, sc.ProfileRef), "err", err)
 		}
 		return nil

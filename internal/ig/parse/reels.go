@@ -32,7 +32,12 @@ type Reel struct {
 type ReelsResult struct {
 	Reels    []Reel
 	PageInfo walk.PageInfo
+	// Broken: as GridResult.Broken.
+	Broken bool
 }
+
+// Ends reports whether no page follows.
+func (r ReelsResult) Ends() bool { return !r.PageInfo.HasNext || r.PageInfo.EndCursor == "" }
 
 var reelsConnections = []string{"polaris_clips_connection", "xdt_api__v1__clips__user__connection_v2", "xdt_api__v1__clips__user__connection"}
 
@@ -69,6 +74,7 @@ func Reels(parts []gjson.Result) (ReelsResult, walk.Report) {
 		rep.AddMissing("clips_connection")
 	}
 	res.PageInfo = walk.FindPageInfo(parts, reelsConnections)
+	res.Broken = listBroken(parts, reelsConnections, len(res.Reels) == 0)
 	return res, rep
 }
 

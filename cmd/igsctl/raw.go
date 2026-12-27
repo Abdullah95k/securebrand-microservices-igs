@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/rawsink"
 	igapp "github.com/abdullah95k/securebrand-microservices-igs/internal/ig/app"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/rawshape"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/graphql"
 )
 
 // rawShapes describes the kept responses a parser could not read by their
@@ -72,5 +77,171 @@ func shapes(ctx context.Context, s3 *minio.Client, c config.S3, query string, si
 	res.OnlyUnreadable, res.OnlyReadable = res.Unreadable.Compare(&res.Readable), res.Readable.Compare(&res.Unreadable)
 	res.Unreadable.Top(10)
 	res.Readable.Top(3)
+	return res, nil
+}
+
+// listQueries are the queries an account's list depends on, in the order
+// the crawler asks them.
+var listQueries = []string{"profile", "grid_first", "reels"}
+
+// listAccount is an account whose kept answers are looked at. Its name and
+// IDs are only used to find them.
+type listAccount struct {
+	pk    int64
+	names []string
+	empty bool
+}
+
+// rawLists describes the kept answers about the accounts whose list of
+// posts came back empty, beside those of accounts with posts: numbers,
+// field names and error codes only. It reads the store and the raw bucket.
+func rawLists(ctx context.Context, cfg *config.Config, args []string) error {
+	fs := flag.NewFlagSet("raw lists", flag.ExitOnError)
+	since := fs.Duration("since", 72*time.Hour, "how far back")
+	compare := fs.Int("compare", 40, "accounts with posts to compare with, the last read")
+	_ = fs.Parse(args)
+	if *compare < 0 || *since <= 0 {
+		return errors.New("--since must be positive, --compare 0 or more")
+	}
+	db, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	accounts, err := listAccounts(ctx, db, *compare)
+	if err != nil {
+		return err
+	}
+	s3, err := igapp.OpenS3(ctx, cfg, cfg.S3.RawBucket)
+	if err != nil {
+		return err
+	}
+	res, err := lists(ctx, s3, cfg.S3, accounts, time.Now().Add(-*since))
+	if err != nil {
+		return err
+	}
+	printJSON(res)
+	return nil
+}
+
+// listAccounts are the enabled public accounts whose list ended without a
+// single post in it, and the n accounts with posts read last.
+func listAccounts(ctx context.Context, db *pgxpool.Pool, n int) ([]listAccount, error) {
+	rows, err := db.Query(ctx, `
+		WITH a AS (
+			SELECT p.user_pk, lower(coalesce(p.username, '')) AS username, lower(s.profile_ref) AS ref, c.newest_seen_at IS NULL AS empty,
+				row_number() OVER (PARTITION BY c.newest_seen_at IS NULL ORDER BY c.updated_at DESC) AS n
+			FROM crawl_cursors c JOIN profiles p ON p.user_pk = c.scope_id
+			JOIN profile_schedule s ON s.user_pk = c.scope_id AND s.enabled
+			WHERE c.scope_type = 'profile_grid' AND c.ordering = 'default' AND p.status = 'active'
+			  AND (c.newest_seen_at IS NOT NULL OR c.truncated_reason IN ('end', 'empty', 'error')))
+		SELECT user_pk, username, ref, empty FROM a WHERE empty OR n <= $1`, n)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (listAccount, error) {
+		var a listAccount
+		var name, ref string
+		err := r.Scan(&a.pk, &name, &ref, &a.empty)
+		if name != "" {
+			a.names = append(a.names, name)
+		}
+		if u, ok := strings.CutPrefix(ref, "u:"); ok && u != name {
+			a.names = append(a.names, u)
+		}
+		return a, err
+	})
+}
+
+type listsResult struct {
+	Since time.Time `json:"since"`
+	// EmptyAccounts are the accounts whose list came back empty;
+	// OnceWithPosts, those of them with a kept answer that does hold posts;
+	// ClipsTrue, those whose profile says they have reels.
+	EmptyAccounts int `json:"empty_accounts"`
+	OnceWithPosts int `json:"empty_accounts_once_with_posts"`
+	ClipsTrue     int `json:"empty_accounts_with_reels_by_profile"`
+	OtherAccounts int `json:"other_accounts"`
+
+	Queries map[string]*listsQuery `json:"queries"`
+}
+
+type listsQuery struct {
+	Empty       rawshape.Lists        `json:"empty"`
+	Others      rawshape.Lists        `json:"others"`
+	Differences []rawshape.Difference `json:"differences"`
+}
+
+// perAccount bounds the answers of one query counted for an account, the
+// newest first: one read every half hour must not outweigh the rest.
+const perAccount = 5
+
+func lists(ctx context.Context, s3 *minio.Client, c config.S3, accounts []listAccount, since time.Time) (listsResult, error) {
+	res := listsResult{Since: since.UTC().Truncate(time.Second), Queries: map[string]*listsQuery{}}
+	byName, byID := map[string]*listAccount{}, map[string]*listAccount{}
+	for i := range accounts {
+		a := &accounts[i]
+		for _, n := range a.names {
+			byName[n] = a
+		}
+		if a.empty {
+			res.EmptyAccounts++
+		} else {
+			res.OtherAccounts++
+		}
+	}
+	once, clips := map[int64]bool{}, map[int64]bool{}
+	for _, query := range listQueries {
+		q := &listsQuery{}
+		res.Queries[query] = q
+		seen := map[int64]int{}
+		for _, prefix := range []string{c.RawPrefix, c.RawSamplePrefix, c.RawKeepPrefix} {
+			err := rawsink.Scan(ctx, s3, c.RawBucket, prefix, query, since, func(l rawsink.Line) bool {
+				name, _ := l.Vars["username"].(string)
+				id, _ := l.Vars["user_id"].(string)
+				a := byName[strings.ToLower(name)]
+				if a == nil {
+					a = byID[id]
+				}
+				if a == nil {
+					return true
+				}
+				if cur, _ := l.Vars["cursor"].(string); cur != "" {
+					return true // a later page
+				}
+				body := string(l.Body) + l.Text
+				if query != "reels" {
+					// The reels query names the account by the id its answers give.
+					if g, _ := parse.Grid(graphql.SplitParts([]byte(body))); g.UserID != "" {
+						byID[g.UserID] = a
+					}
+				}
+				if seen[a.pk] >= perAccount {
+					return true
+				}
+				seen[a.pk]++
+				s := rawshape.ListOf(l, a.names...)
+				if !a.empty {
+					q.Others.Add(a.pk, s)
+					return true
+				}
+				q.Empty.Add(a.pk, s)
+				if s.Posts > 0 {
+					once[a.pk] = true
+				}
+				if query == "profile" {
+					if p, _ := parse.Profile(graphql.SplitParts([]byte(body))); p.HasClips {
+						clips[a.pk] = true
+					}
+				}
+				return true
+			})
+			if err != nil {
+				return res, err
+			}
+		}
+		q.Differences = q.Empty.Differences(&q.Others)
+	}
+	res.OnceWithPosts, res.ClipsTrue = len(once), len(clips)
 	return res, nil
 }

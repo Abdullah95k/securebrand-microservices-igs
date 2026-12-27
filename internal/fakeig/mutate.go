@@ -189,3 +189,33 @@ func (w *World) Truth(username string, since time.Time) (ProfileTruth, bool) {
 	}
 	return t, true
 }
+
+// SetEmptyLists answers the next n requests for the start of the profile's
+// grid or reels tab with an empty list (n < 0: every one), though it has
+// posts, as Instagram has done; withError puts the error of a list it could
+// not read beside it.
+func (w *World) SetEmptyLists(username string, n int, withError bool) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.byName[username]
+	if p == nil {
+		return errors.New("fakeig: no profile " + username)
+	}
+	p.listError.Store(withError)
+	p.emptyLists.Store(int64(n))
+	return nil
+}
+
+// emptyList takes one of the profile's empty answers. The server calls it
+// with the world locked for reading.
+func (p *Profile) emptyList() (empty, withError bool) {
+	for {
+		n := p.emptyLists.Load()
+		if n == 0 {
+			return false, false
+		}
+		if n < 0 || p.emptyLists.CompareAndSwap(n, n-1) {
+			return true, p.listError.Load()
+		}
+	}
+}

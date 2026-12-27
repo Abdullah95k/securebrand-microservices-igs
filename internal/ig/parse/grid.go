@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -33,6 +34,36 @@ type GridResult struct {
 	PageInfo walk.PageInfo
 	// UserID is the owner's id (17841…), for the next page's query.
 	UserID string
+	// Broken: Instagram sent an error for the list itself beside it, so
+	// where it ends says nothing.
+	Broken bool
+}
+
+// Ends reports whether no page follows.
+func (r GridResult) Ends() bool { return !r.PageInfo.HasNext || r.PageInfo.EndCursor == "" }
+
+// listBroken reports an error beside a query's list: one for its
+// connection (named in conns), its edges or its page_info, or, when the
+// list came back empty, one that names no field. Instagram answers a list
+// it could not read that way: empty, with the error next to it (the
+// comments query did, HAR findings §3). An error for a field of one post
+// leaves the list whole.
+func listBroken(parts []gjson.Result, conns []string, empty bool) bool {
+	for _, p := range parts {
+		for _, e := range p.Get("errors").Array() {
+			path := e.Get("path").Array()
+			if len(path) == 0 {
+				if empty {
+					return true
+				}
+				continue
+			}
+			if f := path[len(path)-1].String(); f == "edges" || f == "page_info" || slices.Contains(conns, f) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // gridConnections are the connection names a grid answer has carried.
@@ -81,6 +112,7 @@ func Grid(parts []gjson.Result) (GridResult, walk.Report) {
 		rep.AddMissing("timeline_connection")
 	}
 	res.PageInfo = walk.FindPageInfo(parts, gridConnections)
+	res.Broken = listBroken(parts, gridConnections, len(res.Items) == 0)
 	markPinned(res.Items)
 	return res, rep
 }
