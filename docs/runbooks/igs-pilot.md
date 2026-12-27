@@ -91,7 +91,7 @@ kubectl -n igs exec -i deploy/igs-api -- igsctl profiles resume --file - < pilot
 kubectl -n igs exec -i deploy/igs-api -- igsctl profiles resume --file - < pilot-rest.txt
 ```
 
-**Stop all reading at once**, for example when most exits rest: the platform sets crawler-profile, crawler-post and crawler-retry to 0 in the Argo CD application. Queued tasks wait in Kafka. The task topics keep 24 hours, so set them back within about 20 hours, or the queued backfill expires: its jobs end partial, and later visits read the posts again. Leave registry-sync at 1: it loads 3 canary pages every 30 minutes.
+**Stop all reading at once**, for example when most exits rest: the platform sets crawler-profile, crawler-post and crawler-retry to 0 in the Argo CD application. Queued tasks wait in Kafka. The task topics keep 24 hours and the backfill lane 72, so set them back within about 20 hours, or queued visits expire: their jobs end partial, and later visits read the posts again. Leave registry-sync at 1: it loads 3 canary pages every 30 minutes.
 
 On 7 Nov this was needed two hours in: the backfill's post pages walled 9 of the 10 exits (section 4, "Why exits rest").
 

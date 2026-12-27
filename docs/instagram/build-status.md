@@ -520,4 +520,8 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - The reaper now asks Kafka whether a task as old as the job still waits in its lane or in a retry topic, and leaves the job alone while one does. After `scheduler.reaper_max_wait` (24 h, as long as the crawl queues keep a task) it ends the job anyway. A retry now counts as progress.
     - A job it ends now stores the new account's ID on the job and the schedule, as a finished one does.
     - Nothing was lost: the reaper never cancelled a job's tasks, although the documents said so. They are corrected.
-    - The same load showed that the earlier estimate of 172,000 requests a day for 40 exits was too high: at a pace of about 111,000 a day, 12 of 40 exits were resting. New accounts go in 80 at a time.
+    - Merged in #165 (`d129793`), live since the afternoon of 26 Dec.
+    - **What 40 exits carry is still unmeasured.** The earlier 172,000 requests a day was an estimate. The most seen on 26 Dec was a pace of about 111,000 a day for about 85 minutes, with 3 of 40 exits resting (first reported as 12: the pods' equal figures had been added up).
+  - **The backfill queues keep 72 h (27 Dec, asked by the platform).** `igs.task.profile.p2` and `igs.task.post.p2` keep a task for 72 h instead of 24, and `scheduler.reaper_max_wait` follows. Not longer: a finished task is remembered for 96 h, and a test now holds every task topic below that.
+    - **An account with an empty post list** is a good read: a missing list, a login page and a private account each count as such. Whether its posts are hidden from logged-out readers can't be told from what is stored.
+    - **Instagram serves no post total logged out,** so `media_count` stays empty. A check on 25 Dec that compared stored posts with it could only find nothing; the platform runs one that doesn't need it.

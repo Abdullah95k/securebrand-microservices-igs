@@ -49,7 +49,7 @@ The scheduler's pod has the proxy tiers when the `proxies` Secret exists, so its
 | Identity churn | `igs_identity_retired_total{tier,reason}` | mostly `max_requests` (identities retire after 500 to 750 requests by design) |
 | Identity pool | `igs_identities{tier,state}`; `igs_identity_shortfall_total{tier,reason}` | `waiting` 0; shortfalls flat ([Identity pool](#identity-pool)) |
 | Page loads per exit | `increase(igs_exit_page_loads_total[1d])` by `exit` | even across exits; under `ig.exit_page_loads_per_day` when set |
-| Exits | `igs_exits_resting{tier}` against `igs_exits{tier}`; `igs_exit_rests_total{tier,reason,exit}`; `igs_identity_hops_total{stage,class}` | few exits resting; rests and failovers flat |
+| Exits | `igs_exits_resting{tier}` against `igs_exits{tier}`; `igs_exit_rests_total{tier,reason,exit}`; `igs_identity_hops_total{stage,class}` | few exits resting; rests and failovers flat. Every pod reports the whole fleet's resting exits: read them with `max`, never `sum` |
 | Parked tasks | `igs_tasks_total{outcome="parked"}` | 0: a task parks only while every exit rests |
 | Daily budget | `igs_budget_projected{kind}` against `igs_budget_limit{kind}`; `igs_budget_backfill_paused` | under the limit; 0 |
 | Discovery | `igs_discovery_vets_total{outcome}`, `igs_discovery_candidates{status}` | vets flowing; `failed` rare |
@@ -92,7 +92,7 @@ The fleet therefore reads at most exits × `ig.exit_rps`: 2.5 requests a second 
 - Identities spread over the exits. A task gets an idle identity on an exit no other task uses; failing that, a new identity on such an exit; failing that, the idle identity on the least used exit.
 - An identity retires after 500 to 750 requests (`ig.identity_max_requests_min`/`_max`), at its fifth rate limit in a row, at once on a login wall or a checkpoint, and when its exit starts resting.
 - A static exit is one IP: its host and port (some providers name their exits by port on one host). A gateway session is its own exit.
-- **Exits are named by tier and position, never by address:** the nth endpoint of tier `isp` in `proxies.yaml` is `isp#n` in logs, metrics and Valkey keys, and its breaker bucket is `isp/b<k>` (endpoints in one /24 share a bucket). A gateway session is `<tier>#s<session>`, its bucket `<tier>/gw-<country>`. To find an exit, count its position in `proxies.yaml`; keep the order stable.
+- **Exits are named by tier and position, never by address:** the nth endpoint of tier `isp` in `proxies.yaml` is `isp#n` in logs, metrics and Valkey keys, and its breaker bucket is `isp/b<k>` (endpoints in one /24 share a bucket). A gateway session is `<tier>#s<session>`, its bucket `<tier>/gw-<country>`. To find an exit, count its position in `proxies.yaml`; keep the order stable. Put a replacement where the old address stood: deleting a line renumbers every exit after it, and sessions kept from before the restart go on from another address. Other services number their own lists, so match exits by address before comparing them.
 
 **Exit rests.** One answer is enough to rest an exit, since the limit is per IP:
 
@@ -657,7 +657,7 @@ The replay puts the records back on their entity topics unchanged. It commits as
 - **No leader (`IgsIgSchedulerNoLeader`):** nothing plans runs, finalizes jobs or runs AIMD. Check the scheduler pods and their Postgres connection. Then look at the lease: `SELECT * FROM ig.leases WHERE name = 'igs-scheduler'`. A row whose `until` has passed means no scheduler could renew it.
 - **Jobs failing (`IgsIgJobsFailing`):** look at the failed jobs' error (`GET /v1/jobs/{id}`) and at the request classes of their queries.
 - **Jobs ended by the reaper:** a job with no progress for `scheduler.reaper_after` (30 min) ends `partial` ("stalled with pending tasks"), unless its tasks may still be waiting in their queue (below), or `failed` when its state in Valkey is gone ("job state lost"). It's published on `ig.job.v1` (`errors`) and `collection.coverage.v1` (reason class `stalled`, counting the tasks left), and counted in `igs_jobs_total`.
-- **Jobs that wait their turn:** a batch of new accounts fills the backfill lane for hours, and a job shows no progress while its tasks wait. The reaper leaves it alone as long as its lane, or a retry topic, still holds a task from the job's time. After `scheduler.reaper_max_wait` (24 h, as long as the crawl queues keep a task) it ends the job in any case.
+- **Jobs that wait their turn:** a batch of new accounts fills the backfill lane for hours, and a job shows no progress while its tasks wait. The reaper leaves it alone as long as its lane, or a retry topic, still holds a task from the job's time. After `scheduler.reaper_max_wait` (72 h, as long as the backfill queues keep a task) it ends the job in any case.
 - **A job the reaper ended loses nothing:** its tasks aren't cancelled. One that turns up later still runs, and what it reads is kept; only the job's own record stays `partial`.
 - **Jobs that stay `running` while Kafka is away:** the finalizer and the reaper end a job only once its events are sent (5 seconds at most per try), so no finished job goes missing from `collection.coverage.v1`. They end by themselves once Kafka answers; an event sent twice has the same `event_id`. In the scheduler's log, look for `events not sent`.
 - **DLQ growing (`IgsIgDLQGrowing`):** tasks dead-lettered after their retries, for example a wall on every attempt, or a private profile. Fix the cause, then:
@@ -773,12 +773,12 @@ The persister is the first stage to back up: its backlog peaked at 136,716 recor
 - 300k profiles every 3 hours (about 28 runs a second, 150 to 300 requests a second) needs 600 to 1,200 exits at 0.25 a second each.
 - Size the exit pool from `igs_exits`, `igs_exits_resting` and the schedule lag: when `igs:ig_leader:schedule_lag_seconds` grows while few exits rest, add exits.
 
-**Kafka.** `configs/ig/topics.yaml` holds the topics as the platform creates them in production, sized for 10,000 profiles: 99 partitions, replication 3 (REQ-008 fix 20). Crawl tasks keep 24 h, media tasks 72 h, retries 48 h, dead letters 14 days, `ig.*` 7 days and erasure 30 days.
+**Kafka.** `configs/ig/topics.yaml` holds the topics as the platform creates them in production, sized for 10,000 profiles: 99 partitions, replication 3 (REQ-008 fix 20). Crawl tasks keep 24 h (the backfill lane 72 h), media tasks 72 h, retries 48 h, dead letters 14 days, `ig.*` 7 days and erasure 30 days.
 - Each topic's partitions bound the pods that consume it, and the chart's KEDA maxima follow: crawler-profile 6 (`igs.task.profile.p1`), crawler-post 12 (`igs.task.post.p1`), persister and normalizer 12 (`ig.comment.v1`), media-downloader 3. `TestKEDAMaximaFitTopics` checks every values file against the topics.
 - At 10,000 profiles the exits, not the pods, set the pace (above). To grow past that, raise the partitions first: the platform changes them in `kafka.tf` (they can only grow), then raise the KEDA maxima to match.
 
 **Valkey.** Most keys are per task:
-- **Done marker:** 88 B, kept `stage.DoneTTL` (96 h, longer than the task topics keep a record: 24 h for crawl tasks, 72 h for media).
+- **Done marker:** 88 B, kept `stage.DoneTTL` (96 h, longer than the task topics keep a record: 24 h for crawl tasks, 72 h for backfills and media). Raise it before a task topic keeps its records longer.
 - **Checkpoint:** 344 B, deleted when its task finishes, so only in-flight segments hold one.
 - **Job keys:** kept 24 h after the job finishes.
 
