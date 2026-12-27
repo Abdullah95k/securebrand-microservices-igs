@@ -91,4 +91,38 @@ func TestEmptyListIsAskedAgain(t *testing.T) {
 	}
 }
 
+// A list that is empty whenever more is asked for than a browser asks for is
+// read to its end in the browser's page size, over several segments, and so
+// are the account's reels.
+func TestEmptyListIsReadInSmallPages(t *testing.T) {
+	s := Start(t, Options{Spec: spec(), Exits: 3})
+	s.StartScheduler()
+	p := s.World.Profiles()[2]
+	if err := s.World.SetEmptyAbove(p.Username, 12); err != nil {
+		t.Fatal(err)
+	}
+	var reg struct {
+		BackfillJob *dispatch.Job `json:"backfill_job"`
+	}
+	if code := s.Do(t, s.Key(t, api.ScopeProfilesWrite, httpapi.ScopeDataRead), "POST", "/v1/profiles",
+		map[string]any{"profile": p.Username}, &reg); code != http.StatusCreated {
+		t.Fatalf("register: %d", code)
+	}
+	job := reg.BackfillJob.ID.String()
+	if st := s.WaitStatus(t, job, 2*time.Minute); st != "completed" {
+		t.Fatalf("backfill %s", st)
+	}
+	var posts, reels int
+	if err := s.DB.QueryRow(context.Background(), `SELECT (counters->>'posts')::int, (counters->>'reels')::int FROM jobs WHERE job_id = $1`, job).
+		Scan(&posts, &reels); err != nil {
+		t.Fatal(err)
+	}
+	if posts != len(p.Grid()) || posts <= 2*12 || reels != len(p.Reels()) || reels == 0 {
+		t.Errorf("%d posts and %d reels read, want %d and %d", posts, reels, len(p.Grid()), len(p.Reels()))
+	}
+	if n := s.Fake.QueryCount(gridFirstQuery); n != 2 {
+		t.Errorf("the list was asked for %d times, want 2", n)
+	}
+}
+
 const gridFirstQuery = "PolarisLoggedOutDesktopWWWProfilePostsTabContentQuery"

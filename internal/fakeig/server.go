@@ -537,7 +537,7 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 			write(w, data(map[string]any{"xig_user_by_username": nil}))
 			return
 		}
-		if s.emptyList(w, p, []any{"xig_user_by_username", gridConnKey}, func(conn any) any {
+		if s.emptyList(w, p, 0, s.pageSize(vars, GridPageSize), []any{"xig_user_by_username", gridConnKey}, func(conn any) any {
 			return map[string]any{"xig_user_by_username": map[string]any{"pk": str(p.PK), "id": p.ID, gridConnKey: conn}}
 		}) {
 			return
@@ -565,9 +565,13 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 			softError(w, "missing cursor")
 			return
 		}
-		s.writeGrid(w, p, offset, s.pageSize(vars, GridPageSize), id, func(conn any) any {
+		wrap := func(conn any) any {
 			return map[string]any{"node": map[string]any{"__typename": "XDTUserDict", "polaris_ordered_timeline_connection": conn}}
-		})
+		}
+		if s.emptyList(w, p, max(offset, 1), s.pageSize(vars, GridPageSize), nil, wrap) {
+			return
+		}
+		s.writeGrid(w, p, offset, s.pageSize(vars, GridPageSize), id, wrap)
 	case OpComments:
 		pk, _ := strconv.ParseInt(sv(vars["media_id"]), 10, 64)
 		post := s.World.posts[pk]
@@ -614,7 +618,7 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		if s.opts.Faults.CursorBound {
 			lsd = id.lsd
 		}
-		if offset == 0 && s.emptyList(w, p, []any{"node", "polaris_clips_connection"}, func(conn any) any {
+		if s.emptyList(w, p, offset, s.pageSize(vars, ReelsPageSize), []any{"node", "polaris_clips_connection"}, func(conn any) any {
 			return map[string]any{"node": map[string]any{"__typename": "User", "id": p.ID, "polaris_clips_connection": conn}}
 		}) {
 			return
@@ -663,9 +667,9 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 }
 
 // emptyList answers with an empty list when the profile has one due
-// (World.SetEmptyLists). path is where the list stands in the answer.
-func (s *Server) emptyList(w http.ResponseWriter, p *Profile, path []any, wrap func(any) any) bool {
-	empty, withError := p.emptyList()
+// (World.SetEmptyLists, SetEmptyAbove). path is where the list stands in the answer.
+func (s *Server) emptyList(w http.ResponseWriter, p *Profile, offset, size int, path []any, wrap func(any) any) bool {
+	empty, withError := p.emptyList(offset, size)
 	if !empty {
 		return false
 	}

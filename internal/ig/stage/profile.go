@@ -29,6 +29,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/detect"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/graphql"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/proxy"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/session"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/walk"
 )
@@ -40,6 +41,9 @@ const (
 	GridPageSize    = 50
 	ReelsPageSize   = 50
 	CommentPageSize = 50
+	// BrowserPageSize is what a profile page asks for itself: a list that
+	// came back empty is read on in pages of this size (unsure).
+	BrowserPageSize = 12
 )
 
 // Phases of a profile stream, kept in its checkpoint (and in a
@@ -152,6 +156,9 @@ func (s *ProfileStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 	}
 	if st.Extra["user_id"] == "" {
 		st.Extra["user_id"] = sc.UserId
+	}
+	if sc.SmallPages {
+		st.Extra["small"] = "1"
 	}
 	// What an earlier run of this segment learned (it may have crashed
 	// after the profile phase, which does not run again).
@@ -660,10 +667,11 @@ func (s *ProfileStage) saveVet(ctx context.Context, t *igstaskv1.Task, sc *igsta
 func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *session.Identity, sc *igstaskv1.ProfileScope,
 	st *checkpoint.State, c map[string]int64, cur, page string) *Outcome {
 	d := s.D
-	req := graphql.Request{Query: "grid_first", Vars: map[string]any{"username": sc.Username, "first": GridPageSize},
+	first := pageSize(st, GridPageSize)
+	req := graphql.Request{Query: "grid_first", Vars: map[string]any{"username": sc.Username, "first": first},
 		PageID: sc.UserPk, Fast: t.Lane == igstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page}
 	if cur != "" {
-		req.Query, req.Vars = "grid", map[string]any{"user_id": st.Extra["user_id"], "cursor": cur, "first": GridPageSize}
+		req.Query, req.Vars = "grid", map[string]any{"user_id": st.Extra["user_id"], "cursor": cur, "first": first}
 	}
 	resp, err := d.GQL.Do(ctx, id, req)
 	c["requests"]++
@@ -696,10 +704,10 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	if st.Extra["user_id"] == "" {
 		st.Extra["user_id"] = res.UserID
 	}
-	if empty := cur == "" && len(res.Items) == 0; res.Ends() && (res.Broken || empty) {
-		// The list ends here with an error beside it, or holds nothing at
-		// all: one answer doesn't settle that (an account whose list came
-		// back empty twice showed its posts to a visitor elsewhere).
+	if res.Ends() && (res.Broken || len(res.Items) == 0) {
+		// The list ends here with an error beside it, or without a post:
+		// one answer doesn't settle that (an account whose list came back
+		// empty twice showed its posts to a visitor elsewhere).
 		if o := s.unsure(ctx, t, st, c, "list", id, res.Broken); o != nil {
 			return o
 		}
@@ -708,8 +716,15 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 			return s.endGrid(ctx, t, sc, st, c, "error")
 		}
 		c["pages_fetched"]++
+		if cur != "" {
+			return s.endGrid(ctx, t, sc, st, c, "end")
+		}
 		st.Extra["empty"] = "1"
 		return s.endGrid(ctx, t, sc, st, c, "empty")
+	}
+	if st.Extra["list"] != "" {
+		slog.Info("profile: list had posts when asked again", plog.Account(sc.UserPk, sc.ProfileRef), "posts", len(res.Items), "first", first,
+			"exit", proxy.ExitLabel(id.Endpoint.Exit()))
 	}
 	settle(st, "list")
 	watermark := s.watermarkFor(ctx, t, sc)
@@ -783,8 +798,10 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 }
 
 // unsure is an answer whose list may not end where it says: what (a key of
-// the checkpoint) is asked once more through another exit. It returns nil
-// when a second exit answered the same, or the third look did.
+// the checkpoint) is asked once more through another exit, and as a browser
+// asks: from here on this read asks for BrowserPageSize at a time, in case
+// it was the larger page that Instagram answered with nothing. It returns
+// nil when a second exit answered the same, or the third look did.
 func (s *ProfileStage) unsure(ctx context.Context, t *igstaskv1.Task, st *checkpoint.State, c map[string]int64, what string,
 	id *session.Identity, broken bool) *Outcome {
 	why := "empty"
@@ -796,10 +813,20 @@ func (s *ProfileStage) unsure(ctx context.Context, t *igstaskv1.Task, st *checkp
 		settle(st, what)
 		return nil
 	}
+	st.Extra["small"] = "1"
 	_ = s.D.saveCkpt(ctx, t, *st, c)
 	o := retry(t, st.Cursor, "30s", what+": "+why+", to be confirmed on another exit", c)
 	o.Elsewhere = true
 	return &o
+}
+
+// pageSize is how many entries of a list to ask for: n, or as few as a
+// browser does once a list of this read came back empty or broken.
+func pageSize(st *checkpoint.State, n int) int {
+	if st.Extra["small"] != "" {
+		return BrowserPageSize
+	}
+	return n
 }
 
 // settle forgets the looks counted for what.
@@ -848,7 +875,7 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 	if st.Extra["reels"] == "" {
 		st.Extra["reels"] = s.reelsWindow(ctx, t, sc)
 	}
-	vars := map[string]any{"user_id": st.Extra["user_id"], "first": ReelsPageSize}
+	vars := map[string]any{"user_id": st.Extra["user_id"], "first": pageSize(st, ReelsPageSize)}
 	if cur != "" {
 		vars["cursor"] = cur
 	}
@@ -872,8 +899,8 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 		return &o
 	}
 	broken := res.Broken && res.Ends()
-	if broken {
-		if o := s.unsure(ctx, t, st, c, "reels_list", id, true); o != nil {
+	if broken || (cur != "" && res.Ends() && len(res.Reels) == 0) {
+		if o := s.unsure(ctx, t, st, c, "reels_list", id, broken); o != nil {
 			return o
 		}
 	} else {
@@ -974,7 +1001,7 @@ func (s *ProfileStage) yield(t *igstaskv1.Task, sc *igstaskv1.ProfileScope, st c
 	next := task.Continuation(t, st.Cursor)
 	ns := next.GetProfile()
 	ns.UserPk, ns.UserId, ns.Username = sc.UserPk, st.Extra["user_id"], sc.Username
-	ns.PostsSeen = sc.PostsSeen + st.PostsSeen
+	ns.PostsSeen, ns.SmallPages = sc.PostsSeen+st.PostsSeen, st.Extra["small"] != ""
 	ns.Watermark, ns.HighlightsHash = sc.Watermark, sc.HighlightsHash
 	if st.NewestSeenUnix > 0 && (ns.NewestSeenAt == nil || st.NewestSeenUnix > ns.NewestSeenAt.Seconds) {
 		ns.NewestSeenAt = timestamppb.New(time.Unix(st.NewestSeenUnix, 0))

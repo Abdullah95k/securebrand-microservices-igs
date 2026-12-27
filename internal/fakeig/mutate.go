@@ -206,10 +206,26 @@ func (w *World) SetEmptyLists(username string, n int, withError bool) error {
 	return nil
 }
 
-// emptyList takes one of the profile's empty answers. The server calls it
-// with the world locked for reading.
-func (p *Profile) emptyList() (empty, withError bool) {
-	for {
+// SetEmptyAbove answers every page of the profile's grid and reels tab that
+// is asked for with more than size entries with an empty list (0: none).
+func (w *World) SetEmptyAbove(username string, size int) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.byName[username]
+	if p == nil {
+		return errors.New("fakeig: no profile " + username)
+	}
+	p.emptyAbove.Store(int64(size))
+	return nil
+}
+
+// emptyList takes one of the profile's empty answers, for the page of size
+// entries at offset. The server calls it with the world locked for reading.
+func (p *Profile) emptyList(offset, size int) (empty, withError bool) {
+	if n := p.emptyAbove.Load(); n > 0 && int64(size) > n {
+		return true, false
+	}
+	for offset == 0 {
 		n := p.emptyLists.Load()
 		if n == 0 {
 			return false, false
@@ -218,4 +234,5 @@ func (p *Profile) emptyList() (empty, withError bool) {
 			return true, p.listError.Load()
 		}
 	}
+	return false, false
 }

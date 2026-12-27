@@ -91,6 +91,9 @@ message ProfileScope {
   // discovery sightings, and publishes nothing.
   string explore_kind = 13;
   string explore_key = 14;
+  // A list of this read came back empty or broken: the segments after it
+  // ask for as few entries at a time as a browser does.
+  bool small_pages = 15;
 }
 
 message PostScope {

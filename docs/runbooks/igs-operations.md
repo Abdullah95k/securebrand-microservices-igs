@@ -465,7 +465,7 @@ A drifted post is tried 5 times, then goes to the DLQ. Its first page is kept wi
 
 ## An account whose list of posts is empty
 
-Instagram has answered an account's list of posts with an empty list although a visitor elsewhere saw posts (27 December 2026). So one empty answer isn't believed: the list is asked for once more through another exit, and so is one that ends with an error for the list beside it. `igs_identity_hops_total{class="list_unsure"}` counts these second looks.
+Instagram has answered an account's list of posts with an empty list although a visitor elsewhere saw posts (27 December 2026). So one empty answer isn't believed: the list is asked for once more through another exit, and so is one that ends with an error for the list beside it. The second look asks for 12 posts at a time, as a profile page does, instead of 50, and the rest of that read stays with 12. `igs_identity_hops_total{class="list_unsure"}` counts these second looks.
 
 - `crawl_cursors.truncated_reason` says how the list ended (scope `profile_grid`):
   - `empty`: two exits answered an empty list (or one exit three times, when no other was free). It doesn't say whether the account has no posts.
@@ -479,6 +479,8 @@ Instagram has answered an account's list of posts with an empty list although a 
   ```
 
   - `differences` is what one kind has at least 30 points more often than the other: fields, yes/no answers, empty lists. `errors` are the errors beside the data, `exits` the exits (kept since 27 December 2026), `posts_max` the most posts anywhere in an answer, also where the parser doesn't look.
+  - `second_looks` counts the answers to second looks, for any account, and how many then held posts. If most do, the exit or the page size was the cause; the log line `profile: list had posts when asked again` names both.
+  - The reels are asked for by the account's ID and the posts by its name, so `reels.empty.accounts` far below `profile.empty.accounts` means the ID doesn't match.
   - It prints field names, counts and error codes only: no names, texts, links, numbers or IDs. It reads the store and the raw bucket and writes nothing.
 
 ## No data

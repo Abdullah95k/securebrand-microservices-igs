@@ -112,6 +112,10 @@ func TestRawLists(t *testing.T) {
 	account("empty_two", "178002", post, false)
 	account("with_posts", "178003", post, true)
 	account("someone_else", "178004", post, true)
+	for _, edges := range []string{"", post, post} { // asked again, as a browser asks
+		keep("grid_first", fmt.Sprintf(`{"data":{"xig_user_by_username":{"id":"178004","polaris_ordered_timeline_connection":{"edges":[%s]}}}}`, edges),
+			"isp#4", map[string]any{"username": "someone_else", "first": 12})
+	}
 	res, err := lists(ctx, s3, c, []listAccount{{pk: 1, names: []string{"empty_one"}, empty: true}, {pk: 2, names: []string{"empty_two"}, empty: true},
 		{pk: 3, names: []string{"with_posts"}}}, time.Now().Add(-time.Hour))
 	if err != nil {
@@ -125,6 +129,9 @@ func TestRawLists(t *testing.T) {
 		if got := [3]int{q.Empty.Answers, q.Empty.WithPosts, q.Others.Answers}; got != want || q.Empty.Accounts != 2 {
 			t.Errorf("%s: %v (%d accounts), want %v", query, got, q.Empty.Accounts, want)
 		}
+	}
+	if l := res.SecondLooks["grid_first"]; l.Answers != 3 || l.WithPosts != 2 || l.Accounts != 1 || l.Found != 1 || res.SecondLooks["reels"].Answers != 0 {
+		t.Errorf("second looks: %+v", l)
 	}
 	b, _ := json.Marshal(res)
 	for _, bad := range []string{"empty_one", "Empty_One", "empty_two", "17800", "AAA", "someone"} {

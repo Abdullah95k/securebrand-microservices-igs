@@ -16,6 +16,7 @@ import (
 	igapp "github.com/abdullah95k/securebrand-microservices-igs/internal/ig/app"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/rawshape"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/stage"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/graphql"
 )
 
@@ -163,7 +164,32 @@ type listsResult struct {
 	ClipsTrue     int `json:"empty_accounts_with_reels_by_profile"`
 	OtherAccounts int `json:"other_accounts"`
 
+	// SecondLooks are the answers, for any account, that were asked for in
+	// a browser's page size because the list had come back empty or broken.
+	SecondLooks map[string]*secondLooks `json:"second_looks"`
+
 	Queries map[string]*listsQuery `json:"queries"`
+}
+
+type secondLooks struct {
+	Answers   int `json:"answers"`
+	WithPosts int `json:"answers_with_posts"`
+	Accounts  int `json:"accounts"`
+	Found     int `json:"accounts_with_posts"`
+
+	accounts map[string]bool // whether one of its answers holds posts
+}
+
+func (s *secondLooks) add(account string, posts int) {
+	s.Answers++
+	if posts > 0 {
+		s.WithPosts++
+		if !s.accounts[account] {
+			s.Found++
+		}
+	}
+	s.accounts[account] = s.accounts[account] || posts > 0
+	s.Accounts = len(s.accounts)
 }
 
 type listsQuery struct {
@@ -177,7 +203,7 @@ type listsQuery struct {
 const perAccount = 5
 
 func lists(ctx context.Context, s3 *minio.Client, c config.S3, accounts []listAccount, since time.Time) (listsResult, error) {
-	res := listsResult{Since: since.UTC().Truncate(time.Second), Queries: map[string]*listsQuery{}}
+	res := listsResult{Since: since.UTC().Truncate(time.Second), Queries: map[string]*listsQuery{}, SecondLooks: map[string]*secondLooks{}}
 	byName, byID := map[string]*listAccount{}, map[string]*listAccount{}
 	for i := range accounts {
 		a := &accounts[i]
@@ -192,13 +218,20 @@ func lists(ctx context.Context, s3 *minio.Client, c config.S3, accounts []listAc
 	}
 	once, clips := map[int64]bool{}, map[int64]bool{}
 	for _, query := range listQueries {
-		q := &listsQuery{}
+		q, looks := &listsQuery{}, &secondLooks{accounts: map[string]bool{}}
 		res.Queries[query] = q
+		if query != "profile" {
+			res.SecondLooks[query] = looks
+		}
 		seen := map[int64]int{}
 		for _, prefix := range []string{c.RawPrefix, c.RawSamplePrefix, c.RawKeepPrefix} {
 			err := rawsink.Scan(ctx, s3, c.RawBucket, prefix, query, since, func(l rawsink.Line) bool {
 				name, _ := l.Vars["username"].(string)
 				id, _ := l.Vars["user_id"].(string)
+				later, _ := l.Vars["cursor"].(string)
+				if n, _ := l.Vars["first"].(float64); n == stage.BrowserPageSize && later == "" {
+					looks.add(strings.ToLower(name)+id, rawshape.ListOf(l).Posts)
+				}
 				a := byName[strings.ToLower(name)]
 				if a == nil {
 					a = byID[id]
@@ -206,7 +239,7 @@ func lists(ctx context.Context, s3 *minio.Client, c config.S3, accounts []listAc
 				if a == nil {
 					return true
 				}
-				if cur, _ := l.Vars["cursor"].(string); cur != "" {
+				if later != "" {
 					return true // a later page
 				}
 				body := string(l.Body) + l.Text
