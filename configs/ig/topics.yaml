@@ -8,14 +8,16 @@
 replicas: 3
 topics:
   # Internal work queues (securebrand.igs.task.v1.Task envelopes). Crawl
-  # tasks keep 24 h, like fbs's: a job whose tasks wait longer than that is
-  # ended (scheduler.reaper_max_wait).
+  # tasks keep 24 h, like fbs's, and the backfill lane's 72 h: a large batch
+  # of new accounts waits for hours. A job whose tasks wait longer than that
+  # is ended (scheduler.reaper_max_wait). Every task topic stays below the
+  # done markers' 96 h (stage.DoneTTL).
   - {name: igs.task.profile.p0, partitions: 3,  retention: 24h}
   - {name: igs.task.profile.p1, partitions: 6,  retention: 24h}
-  - {name: igs.task.profile.p2, partitions: 3,  retention: 24h}
+  - {name: igs.task.profile.p2, partitions: 3,  retention: 72h}
   - {name: igs.task.post.p0,    partitions: 6,  retention: 24h}
   - {name: igs.task.post.p1,    partitions: 12, retention: 24h}
-  - {name: igs.task.post.p2,    partitions: 6,  retention: 24h}
+  - {name: igs.task.post.p2,    partitions: 6,  retention: 72h}
   - {name: igs.task.media,      partitions: 3,  retention: 72h}
   - {name: igs.task.retry.30s,  partitions: 3,  retention: 48h}
   - {name: igs.task.retry.5m,   partitions: 3,  retention: 48h}
