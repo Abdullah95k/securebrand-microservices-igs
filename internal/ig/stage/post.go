@@ -440,18 +440,22 @@ func (s *PostStage) publish(ctx context.Context, t *igstaskv1.Task, sc *igstaskv
 // confirmGone counts a page that answered "no such post" on exit, and says
 // whether that settles it: a second exit saw the same (what an exit shows
 // can depend on its country), or, with no other exit to ask, the third look.
-func confirmGone(st *checkpoint.State, exit string) bool {
+func confirmGone(st *checkpoint.State, exit string) bool { return confirm(st, "gone", exit) }
+
+// confirm counts a look through exit that found what (a key of the
+// checkpoint), and says whether that settles it, as confirmGone does.
+func confirm(st *checkpoint.State, what, exit string) bool {
 	if st.Extra == nil {
 		st.Extra = map[string]string{}
 	}
-	first, looks := st.Extra["gone_exit"], atoi64(st.Extra["gone"])+1
+	first, looks := st.Extra[what+"_exit"], atoi64(st.Extra[what])+1
 	if looks >= 3 || (looks > 1 && first != "" && exit != "" && exit != first) {
 		return true
 	}
 	if looks == 1 {
-		st.Extra["gone_exit"] = exit
+		st.Extra[what+"_exit"] = exit
 	}
-	st.Extra["gone"] = itoa(looks)
+	st.Extra[what] = itoa(looks)
 	return false
 }
 

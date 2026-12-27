@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -63,6 +64,10 @@ type Profile struct {
 	world   *World
 	// Pinned posts come first in the grid, before the rest newest first.
 	Pinned []*Post
+	// emptyLists and listError: SetEmptyLists; emptyAbove: SetEmptyAbove.
+	emptyLists atomic.Int64
+	listError  atomic.Bool
+	emptyAbove atomic.Int64
 }
 
 // Reels is the profile's videos, newest first: its reels tab.

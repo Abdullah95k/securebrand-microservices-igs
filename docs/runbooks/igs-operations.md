@@ -385,7 +385,8 @@ What to check:
 4. Login walls on page loads mean exits are resting: watch `class="login_wall"` on the `page` queries. A wall at the same grid depth everywhere is coverage, not blocking (U1): jobs end `partial` (see [Partial jobs](#partial-jobs)).
 5. If Instagram answers with a code or page the rules do not know, responses show as `soft_error`. Add the marker under `ig.detect` (appended to the built-in rules) and roll the crawlers.
 6. **Most exits resting with a block rate of 0** is normal after a burst of rests. A resting exit sends nothing, so the block rate only covers the exits still in use.
-   - After a rest, one probe goes out. A blocked probe rests the exit again for twice as long, at most `ig.proxy.breaker.max_cooldown` (30 min).
+   - After a rest, one probe goes out. A blocked probe rests the exit again for twice as long, at most `ig.proxy.breaker.max_cooldown` (30 min; 2 h in production since 27 December 2026, because blocked exits were tried again every half hour).
+   - A blocked probe on a page load can count twice, as `page_wall` and as `probe_failed`.
    - `igs_exit_rests_total` counts each rest by `reason` and `exit` (`isp#3`; a gateway's sessions share `res#s`). A failed probe counts as `reason="probe_failed"`. The logs show the same: `proxy: exit` with `from=probing to=resting`, and `to="in use"` when the exit is back.
    - To see how many exits page walls fell on in the last hour: `count(sum by (exit) (increase(igs_exit_rests_total{reason="page_wall"}[1h])) > 0)`. Every static exit's series starts at 0 when a crawler starts, so `increase()` counts the first rest after a restart too.
    - The true count is `igsctl health`'s "proxy exits resting", which reads the shared rests in Valkey.
@@ -461,6 +462,26 @@ A drifted post is tried 5 times, then goes to the DLQ. Its first page is kept wi
    - It only reads the raw bucket, one file at a time: about 50 MB of memory, and a second for 12 pages. The scheduler's key may list and read there; the crawlers' own keys may only write.
 3. Fix the parser in `internal/ig/parse` against them. Add the scrubbed response as a golden fixture (`internal/ig/fixtures`), then release.
 4. `IgsIgOptionalFieldDrift` is the quiet version: an optional field went missing far more often than a week ago. Nothing fails, but the data loses the field.
+
+## An account whose list of posts is empty
+
+Instagram has answered an account's list of posts with an empty list although a visitor elsewhere saw posts (27 December 2026). So one empty answer isn't believed: the list is asked for once more through another exit, and so is one that ends with an error for the list beside it. The second look asks for 12 posts at a time, as a profile page does, instead of 50, and the rest of that read stays with 12. `igs_identity_hops_total{class="list_unsure"}` counts these second looks.
+
+- `crawl_cursors.truncated_reason` says how the list ended (scope `profile_grid`):
+  - `empty`: two exits answered an empty list (or one exit three times, when no other was free). It doesn't say whether the account has no posts.
+  - `error`: the same, with an error for the list beside it. The job ends `partial`.
+  - `end` with no `newest_seen_at`: an empty list read before this check existed.
+- **Nothing has to be reset.** An account without a stored newest post is read back to the age window on every scheduled visit, so all its posts come in as soon as its list shows them.
+- To see what the kept answers about these accounts hold, beside those of accounts with posts:
+
+  ```bash
+  kubectl -n igs exec deploy/igs-scheduler -- igsctl raw lists --since 72h --compare 40
+  ```
+
+  - `differences` is what one kind has at least 30 points more often than the other: fields, yes/no answers, empty lists. `errors` are the errors beside the data, `exits` the exits (kept since 27 December 2026), `posts_max` the most posts anywhere in an answer, also where the parser doesn't look.
+  - `second_looks` counts the answers to second looks, for any account, and how many then held posts. If most do, the exit or the page size was the cause; the log line `profile: list had posts when asked again` names both.
+  - The reels are asked for by the account's ID and the posts by its name, so `reels.empty.accounts` far below `profile.empty.accounts` means the ID doesn't match.
+  - It prints field names, counts and error codes only: no names, texts, links, numbers or IDs. It reads the store and the raw bucket and writes nothing.
 
 ## No data
 

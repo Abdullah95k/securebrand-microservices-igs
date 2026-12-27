@@ -189,3 +189,50 @@ func (w *World) Truth(username string, since time.Time) (ProfileTruth, bool) {
 	}
 	return t, true
 }
+
+// SetEmptyLists answers the next n requests for the start of the profile's
+// grid or reels tab with an empty list (n < 0: every one), though it has
+// posts, as Instagram has done; withError puts the error of a list it could
+// not read beside it.
+func (w *World) SetEmptyLists(username string, n int, withError bool) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.byName[username]
+	if p == nil {
+		return errors.New("fakeig: no profile " + username)
+	}
+	p.listError.Store(withError)
+	p.emptyLists.Store(int64(n))
+	return nil
+}
+
+// SetEmptyAbove answers every page of the profile's grid and reels tab that
+// is asked for with more than size entries with an empty list (0: none).
+func (w *World) SetEmptyAbove(username string, size int) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.byName[username]
+	if p == nil {
+		return errors.New("fakeig: no profile " + username)
+	}
+	p.emptyAbove.Store(int64(size))
+	return nil
+}
+
+// emptyList takes one of the profile's empty answers, for the page of size
+// entries at offset. The server calls it with the world locked for reading.
+func (p *Profile) emptyList(offset, size int) (empty, withError bool) {
+	if n := p.emptyAbove.Load(); n > 0 && int64(size) > n {
+		return true, false
+	}
+	for offset == 0 {
+		n := p.emptyLists.Load()
+		if n == 0 {
+			return false, false
+		}
+		if n < 0 || p.emptyLists.CompareAndSwap(n, n-1) {
+			return true, p.listError.Load()
+		}
+	}
+	return false, false
+}

@@ -537,6 +537,11 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 			write(w, data(map[string]any{"xig_user_by_username": nil}))
 			return
 		}
+		if s.emptyList(w, p, 0, s.pageSize(vars, GridPageSize), []any{"xig_user_by_username", gridConnKey}, func(conn any) any {
+			return map[string]any{"xig_user_by_username": map[string]any{"pk": str(p.PK), "id": p.ID, gridConnKey: conn}}
+		}) {
+			return
+		}
 		s.writeGrid(w, p, 0, s.pageSize(vars, GridPageSize), id, func(conn any) any {
 			return map[string]any{"xig_user_by_username": map[string]any{"pk": str(p.PK), "id": p.ID, "polaris_ordered_timeline_connection": conn}}
 		})
@@ -560,9 +565,13 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 			softError(w, "missing cursor")
 			return
 		}
-		s.writeGrid(w, p, offset, s.pageSize(vars, GridPageSize), id, func(conn any) any {
+		wrap := func(conn any) any {
 			return map[string]any{"node": map[string]any{"__typename": "XDTUserDict", "polaris_ordered_timeline_connection": conn}}
-		})
+		}
+		if s.emptyList(w, p, max(offset, 1), s.pageSize(vars, GridPageSize), nil, wrap) {
+			return
+		}
+		s.writeGrid(w, p, offset, s.pageSize(vars, GridPageSize), id, wrap)
 	case OpComments:
 		pk, _ := strconv.ParseInt(sv(vars["media_id"]), 10, 64)
 		post := s.World.posts[pk]
@@ -609,6 +618,11 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		if s.opts.Faults.CursorBound {
 			lsd = id.lsd
 		}
+		if s.emptyList(w, p, offset, s.pageSize(vars, ReelsPageSize), []any{"node", "polaris_clips_connection"}, func(conn any) any {
+			return map[string]any{"node": map[string]any{"__typename": "User", "id": p.ID, "polaris_clips_connection": conn}}
+		}) {
+			return
+		}
 		write(w, data(map[string]any{"node": map[string]any{"__typename": "User", "id": p.ID,
 			"polaris_clips_connection": s.reelsPage(p, offset, s.pageSize(vars, ReelsPageSize), lsd)}}))
 	case OpHighlights:
@@ -650,6 +664,22 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 	default:
 		write(w, map[string]any{"errors": []any{map[string]any{"message": "unknown persisted query " + friendly}}})
 	}
+}
+
+// emptyList answers with an empty list when the profile has one due
+// (World.SetEmptyLists, SetEmptyAbove). path is where the list stands in the answer.
+func (s *Server) emptyList(w http.ResponseWriter, p *Profile, offset, size int, path []any, wrap func(any) any) bool {
+	empty, withError := p.emptyList(offset, size)
+	if !empty {
+		return false
+	}
+	out := data(wrap(map[string]any{"edges": []any{}, "page_info": map[string]any{"has_next_page": false, "end_cursor": nil}}))
+	if withError {
+		out["errors"] = []any{map[string]any{"message": "A server error field_exception occurred. Check server logs for details.",
+			"severity": "ERROR", "path": append(path, "edges")}}
+	}
+	write(w, out)
+	return true
 }
 
 func (s *Server) writeGrid(w http.ResponseWriter, p *Profile, offset, size int, id *ident, wrap func(any) any) {

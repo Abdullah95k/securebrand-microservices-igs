@@ -12,6 +12,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/breaker"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/detect"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/proxy"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/ratelimit"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/registry"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/session"
@@ -36,6 +37,7 @@ type Raw struct {
 	Class  detect.Class
 	Body   []byte
 	Vars   map[string]any
+	Exit   string // the exit it came through, by name (isp#3)
 }
 
 // Request is one logical GraphQL call.
@@ -59,6 +61,7 @@ type Response struct {
 	Class       detect.Class
 	Reason      string
 	Errors      []detect.GQLError
+	Exit        string // the exit it came through, by name
 	Elapsed     time.Duration
 	// Vars are the request's template values.
 	Vars map[string]any
@@ -112,7 +115,7 @@ func (c *Client) Parsed(resp *Response, ok bool) {
 	// failures, kept for good, where replay looks first.
 	if !ok && c.Raw != nil && resp.Class == detect.OK {
 		c.Raw.Capture(context.Background(), Raw{Query: resp.Query.Name, DocID: resp.Query.DocID, Parser: resp.Query.Parser,
-			Class: detect.SchemaDrift, Body: resp.Body, Vars: resp.Vars})
+			Class: detect.SchemaDrift, Body: resp.Body, Vars: resp.Vars, Exit: resp.Exit})
 	}
 }
 
@@ -233,9 +236,10 @@ func (c *Client) do(ctx context.Context, id *session.Identity, q registry.Query,
 	metrics.Requests.WithLabelValues(q.Name, cls.String(), tier).Inc()
 	var ref string
 	if c.Raw != nil {
-		ref = c.Raw.Capture(ctx, Raw{Query: q.Name, DocID: q.DocID, Parser: q.Parser, Class: cls, Body: tr.Body, Vars: req.Vars})
+		ref = c.Raw.Capture(ctx, Raw{Query: q.Name, DocID: q.DocID, Parser: q.Parser, Class: cls, Body: tr.Body, Vars: req.Vars,
+			Exit: proxy.ExitLabel(id.Endpoint.Exit())})
 	}
-	return &Response{Query: q, Parts: parts, Body: tr.Body, Status: tr.Status, ContentType: ct, Class: cls,
+	return &Response{Exit: proxy.ExitLabel(id.Endpoint.Exit()), Query: q, Parts: parts, Body: tr.Body, Status: tr.Status, ContentType: ct, Class: cls,
 		Reason: reason, Errors: errs, Elapsed: elapsed, Vars: req.Vars, BytesIn: tr.BytesIn, BytesOut: tr.BytesOut, RawRef: ref}, nil
 }
 

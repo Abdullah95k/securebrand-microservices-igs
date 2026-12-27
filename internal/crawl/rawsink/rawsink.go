@@ -114,12 +114,15 @@ type Line struct {
 	DocID string    `json:"doc_id,omitempty"`
 	// Parser and ParserVersion name the parser that read the response when
 	// it was captured (0: unknown).
-	Parser        string          `json:"parser,omitempty"`
-	ParserVersion int             `json:"parser_version"`
-	Class         string          `json:"class"`
-	Vars          map[string]any  `json:"vars,omitempty"`
-	Body          json.RawMessage `json:"body,omitempty"`
-	Text          string          `json:"text,omitempty"`
+	Parser        string         `json:"parser,omitempty"`
+	ParserVersion int            `json:"parser_version"`
+	Class         string         `json:"class"`
+	Vars          map[string]any `json:"vars,omitempty"`
+	// Exit is the exit the answer came through, by name (isp#3); not kept
+	// for page loads, nor before 27 December 2026.
+	Exit string          `json:"exit,omitempty"`
+	Body json.RawMessage `json:"body,omitempty"`
+	Text string          `json:"text,omitempty"`
 	// Erased: an erased person was taken out of the answer, or the answer
 	// dropped because of them.
 	Erased bool `json:"erased,omitempty"`
@@ -140,7 +143,7 @@ func (s *Sink) Capture(ctx context.Context, r graphql.Raw) string {
 	default:
 		return ""
 	}
-	l := Line{At: time.Now().UTC(), Query: r.Query, DocID: r.DocID, Parser: r.Parser, Class: r.Class.String(), Vars: r.Vars}
+	l := Line{At: time.Now().UTC(), Query: r.Query, DocID: r.DocID, Parser: r.Parser, Class: r.Class.String(), Vars: r.Vars, Exit: r.Exit}
 	if s.o.Versions != nil && r.Parser != "" {
 		l.ParserVersion = s.o.Versions(r.Parser)
 	}
