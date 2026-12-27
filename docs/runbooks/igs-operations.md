@@ -483,6 +483,35 @@ Instagram has answered an account's list of posts with an empty list although a 
   - The reels are asked for by the account's ID and the posts by its name, so `reels.empty.accounts` far below `profile.empty.accounts` means the ID doesn't match.
   - It prints field names, counts and error codes only: no names, texts, links, numbers or IDs. It reads the store and the raw bucket and writes nothing.
 
+## Comments stored under another time than their post's
+
+Until `edb0342` (27 December 2026) the comments past a post's first page were stored under the time in the post's ID instead of its page's, and some of them twice. `igsctl repair times` puts them right. Run it only once `edb0342` or later runs in every pod: before that, new ones keep coming.
+
+1. Count. This changes nothing:
+
+   ```bash
+   kubectl -n igs exec deploy/igs-scheduler -- igsctl repair times
+   ```
+
+   - `comments_moved` stand once, under the wrong time. `comments_joined` are second rows. `joined_with_another_text` of them have another text than the first row.
+   - `comments_counted_before` and `comments_counted_after` are the sums of `comments_collected` over these posts.
+   - `comments_without_a_stored_post` stay as they are.
+2. Repair. It removes the second rows, so it needs the owner's approval (given on 27 December 2026 for comments):
+
+   ```bash
+   kubectl -n igs exec deploy/igs-scheduler -- igsctl repair times --apply
+   ```
+
+   - Of two rows, the one seen last stays. It takes over the earliest and latest sighting, the edits, and the counts only the other row had. Another text becomes an earlier version in `comment_edits`. A comment marked deleted stays so unless it was seen again later. If either row is redacted, the redacted one stays and the other's text goes with its row.
+   - It works through 50 posts at a time and rests 200 ms between them (`--batch`, `--pause`), beside the running persister. 1.3 million comments took about 9 minutes on a test machine.
+   - It stops at an error, and after 30 minutes. What is done stays done: run it again and it carries on.
+   - It sends nothing to Kafka.
+3. Count again: `posts` is 0.
+
+`posts_stored_twice` are posts first walled and later opened. They keep both rows unless `--posts` is given. The owner hasn't approved that.
+
+After the repair, the next complete reads find comments deleted on Instagram earlier and mark them. So deletions rise for a while.
+
 ## No data
 
 `IgsIgNoData` fires when the persister stored no profile, post or comment for 3 hours (one long-tail interval) while profiles are on the schedule. Unchanged rows count, so a quiet account doesn't trigger it.
