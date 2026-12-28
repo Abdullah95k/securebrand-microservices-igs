@@ -94,6 +94,9 @@ message ProfileScope {
   // A list of this read came back empty or broken: the segments after it
   // ask for as few entries at a time as a browser does.
   bool small_pages = 15;
+  // Reels this read started reading because only the reels tab shows them
+  // (at most 20 a read, over all its segments).
+  int32 reels_started = 16;
 }
 
 message PostScope {
@@ -113,6 +116,8 @@ message PostScope {
   // The grid's type, published for a post whose page is walled.
   securebrand.ig.v1.MediaType media_type = 11;
   string product_type = 12;
+  // Where the post was found, when not in the grid (published with it).
+  securebrand.ig.v1.DiscoveredVia discovered_via = 13;
 }
 
 message MediaScope {

@@ -206,6 +206,23 @@ func (w *World) SetEmptyLists(username string, n int, withError bool) error {
 	return nil
 }
 
+// HideFromGrid takes the profile's newest n videos out of its grid; the
+// reels tab still shows them. It returns them, newest first.
+func (w *World) HideFromGrid(username string, n int) ([]*Post, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.byName[username]
+	if p == nil {
+		return nil, errors.New("fakeig: no profile " + username)
+	}
+	reels := p.Reels()
+	reels = reels[:min(n, len(reels))]
+	for _, x := range reels {
+		x.ReelsOnly = true
+	}
+	return reels, nil
+}
+
 // SetEmptyAbove answers every page of the profile's grid and reels tab that
 // is asked for with more than size entries with an empty list (0: none).
 func (w *World) SetEmptyAbove(username string, size int) error {

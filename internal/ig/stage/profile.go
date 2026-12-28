@@ -781,6 +781,7 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 			}
 		}
 	}
+	d.claimReels(ctx, t.JobId, children)
 	if err := d.spawn(ctx, children...); err != nil {
 		o := retry(t, st.Cursor, "30s", err.Error(), c)
 		return &o
@@ -924,6 +925,7 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 		RawRef: resp.RawRef}
 	b := d.Producer.NewBatch()
 	old := false
+	var inWindow []parse.Reel
 	for _, r := range res.Reels {
 		if !maxAge.IsZero() && r.TakenAt != nil && r.TakenAt.AsTime().Before(maxAge) {
 			if !r.Pinned {
@@ -939,10 +941,14 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 			return &o
 		}
 		c["reels"]++
+		inWindow = append(inWindow, r)
 	}
 	if err := b.Wait(ctx); err != nil {
 		o := retry(t, st.Cursor, "30s", "produce: "+err.Error(), c)
 		return &o
+	}
+	if o := s.startReels(ctx, t, sc, st, c, inWindow); o != nil {
+		return o
 	}
 	if old || !res.PageInfo.HasNext || res.PageInfo.EndCursor == "" {
 		st.Cursor = phaseEnd
@@ -950,13 +956,86 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 			c["reels_full_passes"]++
 		}
 		// A tab that broke off, or one of an account whose posts didn't
-		// show, wasn't read in full: the next visit tries again.
-		if err := d.saveReelsPass(ctx, sc.UserPk, full && !broken && st.Extra["empty"] == ""); err != nil {
+		// show, wasn't read in full: the next visit tries again. So does
+		// one after a pass that started as many reels as it may.
+		if err := d.saveReelsPass(ctx, sc.UserPk, full && !broken && st.Extra["empty"] == "" && s.reelsStarted(sc, st) < MaxReelsStarted); err != nil {
 			slog.Warn("profile: reels cursor", plog.Account(sc.UserPk, sc.ProfileRef), "err", err)
 		}
 		return nil
 	}
 	st.Cursor = phaseReels + ":" + res.PageInfo.EndCursor
+	return nil
+}
+
+// MaxReelsStarted is how many reels that only the reels tab shows one visit
+// starts reading (the owner, 28 December 2026); the next visits take the
+// rest.
+const MaxReelsStarted = 20
+
+// reelRetry is how long a reel started stays so: one whose page can't be
+// read is started again by the next full pass (ig.schedule.reels_full_every,
+// 7 days) and not by every visit.
+const reelRetry = 6 * 24 * time.Hour
+
+// reelsStarted is how many of them this read has started, in all segments.
+func (s *ProfileStage) reelsStarted(sc *igstaskv1.ProfileScope, st *checkpoint.State) int {
+	return int(sc.ReelsStarted) + int(atoi64(st.Extra["reels_started"]))
+}
+
+// startReels starts reading the reels of a tab's page that the grid doesn't
+// show, as posts: those neither stored nor started from the grid. An account
+// can keep a reel out of its grid, and Instagram has shown reels of accounts
+// whose grid came back empty.
+func (s *ProfileStage) startReels(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1.ProfileScope, st *checkpoint.State,
+	c map[string]int64, reels []parse.Reel) *Outcome {
+	d := s.D
+	room := MaxReelsStarted - s.reelsStarted(sc, st)
+	if mp := t.Limits.GetMaxPosts(); mp > 0 {
+		room = min(room, int(mp)-int(sc.PostsSeen+st.PostsSeen))
+	}
+	if d.DB == nil || room <= 0 {
+		return nil
+	}
+	// What can't be told now is left to the next visit, which reads the
+	// whole tab again.
+	later := func(what string, err error) *Outcome {
+		slog.Warn("profile: reels outside the grid: "+what, plog.Account(sc.UserPk, sc.ProfileRef), "err", err)
+		st.Extra["reels_started"] = itoa(MaxReelsStarted)
+		return nil
+	}
+	reels, err := d.notStored(ctx, reels)
+	if err != nil {
+		return later("not looked up", err)
+	}
+	var children []*igstaskv1.Task
+	for _, r := range reels {
+		if len(children) == room {
+			break
+		}
+		if r.Shortcode == "" || r.TakenAt == nil {
+			continue
+		}
+		ours, err := d.Jobs.Claim(ctx, "reels:"+t.JobId, reelRetry, r.MediaPK)
+		if err != nil {
+			return later("not claimed", err)
+		}
+		if !ours[0] {
+			continue
+		}
+		children = append(children, task.NewPost(t, commonv1.CrawlMode_CRAWL_MODE_FULL, &igstaskv1.PostScope{
+			MediaPk: r.MediaPK, Shortcode: r.Shortcode, OwnerPk: sc.UserPk, TakenAt: r.TakenAt,
+			Permalink: permalink(d.base(), r.Shortcode, "clips"), MediaType: igv1.MediaType_MEDIA_TYPE_VIDEO, ProductType: "clips",
+			DiscoveredVia: igv1.DiscoveredVia_DISCOVERED_VIA_REELS,
+		}))
+	}
+	if err := d.spawn(ctx, children...); err != nil {
+		o := retry(t, st.Cursor, "30s", err.Error(), c)
+		return &o
+	}
+	st.PostsSeen += int64(len(children))
+	st.Extra["reels_started"] = itoa(atoi64(st.Extra["reels_started"]) + int64(len(children)))
+	c["posts"] += int64(len(children))
+	c["posts_from_reels"] += int64(len(children))
 	return nil
 }
 
@@ -1005,6 +1084,7 @@ func (s *ProfileStage) yield(t *igstaskv1.Task, sc *igstaskv1.ProfileScope, st c
 	ns := next.GetProfile()
 	ns.UserPk, ns.UserId, ns.Username = sc.UserPk, st.Extra["user_id"], sc.Username
 	ns.PostsSeen, ns.SmallPages = sc.PostsSeen+st.PostsSeen, st.Extra["small"] != ""
+	ns.ReelsStarted = int32(s.reelsStarted(sc, &st)) //nolint:gosec // a few times MaxReelsStarted at most
 	ns.Watermark, ns.HighlightsHash = sc.Watermark, sc.HighlightsHash
 	if st.NewestSeenUnix > 0 && (ns.NewestSeenAt == nil || st.NewestSeenUnix > ns.NewestSeenAt.Seconds) {
 		ns.NewestSeenAt = timestamppb.New(time.Unix(st.NewestSeenUnix, 0))

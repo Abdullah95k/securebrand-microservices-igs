@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
+	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
 	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/dispatch"
@@ -260,7 +261,7 @@ type recheck struct {
 func (p *Planner) dueRechecks(ctx context.Context, userPK int64) ([]recheck, error) {
 	g := p.Cfg.IG.Schedule
 	after := int(g.PostRecheckAfter.Seconds())
-	rows, err := p.DB.Query(ctx, `SELECT p.media_pk, i.shortcode, p.taken_at, p.permalink, p.comment_count
+	rows, err := p.DB.Query(ctx, `SELECT p.media_pk, i.shortcode, p.taken_at, p.permalink, p.comment_count, coalesce(p.discovered_via, '')
 		FROM posts p JOIN post_index i ON i.media_pk = p.media_pk AND i.taken_at = p.taken_at
 		WHERE p.owner_pk = $1 AND p.status = 'visible' AND p.kind <> 'highlight' AND p.rechecked_at IS NULL
 		  AND p.taken_at <= now() - $2::int * interval '1 second'
@@ -277,10 +278,11 @@ func (p *Planner) dueRechecks(ctx context.Context, userPK int64) ([]recheck, err
 		var taken time.Time
 		var link *string
 		var count *int64
-		if err := rows.Scan(&pk, &code, &taken, &link, &count); err != nil {
+		var via string
+		if err := rows.Scan(&pk, &code, &taken, &link, &count, &via); err != nil {
 			return nil, err
 		}
-		sc := &igstaskv1.PostScope{MediaPk: pk, Shortcode: code, OwnerPk: userPK, TakenAt: timestamppb.New(taken)}
+		sc := &igstaskv1.PostScope{MediaPk: pk, Shortcode: code, OwnerPk: userPK, TakenAt: timestamppb.New(taken), DiscoveredVia: foundIn(via)}
 		if link != nil {
 			sc.Permalink = *link
 		}
@@ -292,6 +294,15 @@ func (p *Planner) dueRechecks(ctx context.Context, userPK int64) ([]recheck, err
 	return out, rows.Err()
 }
 
+// foundIn keeps a post that only the reels tab shows known as such when it
+// is read again; every other post is the grid's.
+func foundIn(via string) igv1.DiscoveredVia {
+	if via == "reels" {
+		return igv1.DiscoveredVia_DISCOVERED_VIA_REELS
+	}
+	return igv1.DiscoveredVia_DISCOVERED_VIA_UNSPECIFIED
+}
+
 // dueRefreshes returns the profile's posts due a comment refresh (newest
 // first, at most ig.schedule.post_refresh_per_run), as post tasks. Those of
 // a hot profile, checked every interval seconds, are due by their age
@@ -299,7 +310,7 @@ func (p *Planner) dueRechecks(ctx context.Context, userPK int64) ([]recheck, err
 // check just short of then_every isn't put off to the next.
 func (p *Planner) dueRefreshes(ctx context.Context, userPK int64, hot bool, interval int) ([]dispatch.PostRoot, []int64, error) {
 	g := p.Cfg.IG.Schedule
-	rows, err := p.DB.Query(ctx, `SELECT r.media_pk, i.shortcode, i.taken_at, r.last_comment_count, p.permalink, p.comment_count
+	rows, err := p.DB.Query(ctx, `SELECT r.media_pk, i.shortcode, i.taken_at, r.last_comment_count, p.permalink, p.comment_count, coalesce(p.discovered_via, '')
 		FROM post_refresh r JOIN post_index i ON i.media_pk = r.media_pk
 		LEFT JOIN posts p ON p.taken_at = i.taken_at AND p.media_pk = r.media_pk
 		WHERE r.user_pk = $1 AND r.taken_at > now() - $2::int * interval '1 second'
@@ -321,10 +332,11 @@ func (p *Planner) dueRefreshes(ctx context.Context, userPK int64, hot bool, inte
 		var taken time.Time
 		var last, count *int64
 		var link *string
-		if err := rows.Scan(&pk, &code, &taken, &last, &link, &count); err != nil {
+		var via string
+		if err := rows.Scan(&pk, &code, &taken, &last, &link, &count, &via); err != nil {
 			return nil, nil, err
 		}
-		sc := &igstaskv1.PostScope{MediaPk: pk, Shortcode: code, OwnerPk: userPK, TakenAt: timestamppb.New(taken), DetailKnown: true}
+		sc := &igstaskv1.PostScope{MediaPk: pk, Shortcode: code, OwnerPk: userPK, TakenAt: timestamppb.New(taken), DetailKnown: true, DiscoveredVia: foundIn(via)}
 		if link != nil {
 			sc.Permalink = *link
 		}

@@ -483,6 +483,14 @@ Instagram has answered an account's list of posts with an empty list although a 
   - The reels are asked for by the account's ID and the posts by its name, so `reels.empty.accounts` far below `profile.empty.accounts` means the ID doesn't match.
   - It prints field names, counts and error codes only: no names, texts, links, numbers or IDs. It reads the store and the raw bucket and writes nothing.
 
+## Reels that only the reels tab shows
+
+An account can keep a reel out of its grid. Since 28 December 2026 igs reads such a reel like any other post: when the reels tab shows a reel that is neither stored nor started from the grid, the visit starts its page and comments, at most 20 a visit (`stage.MaxReelsStarted`; the owner's number).
+
+- `posts.discovered_via` is `reels` for them, and a job counts those it started as `posts_from_reels`.
+- An account with more than that needs several visits: a visit that started 20 doesn't set `last_full_at` (scope `profile_reels`), so the next one reads the whole tab again and takes the next 20.
+- Valkey remembers a started reel for 6 days (`igs:started:<media id>`). A reel that never gets stored, because its page shows nothing, is tried again by the first full read of the tab after that, not by every visit. Losing these keys costs a few extra page loads, nothing more.
+
 ## Comments stored under another time than their post's
 
 Until `edb0342` (27 December 2026) the comments past a post's first page were stored under the time in the post's ID instead of its page's, and some of them twice. `igsctl repair times` puts them right. Run it only once `edb0342` or later runs in every pod: before that, new ones keep coming.

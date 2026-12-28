@@ -86,12 +86,12 @@ func (p *Profile) Reels() []*Post {
 func (p *Profile) Grid() []*Post {
 	var out []*Post
 	for _, x := range p.Pinned {
-		if !x.Deleted {
+		if !x.Deleted && !x.ReelsOnly {
 			out = append(out, x)
 		}
 	}
 	for _, x := range p.Posts {
-		if !x.Deleted && !slices.Contains(p.Pinned, x) {
+		if !x.Deleted && !x.ReelsOnly && !slices.Contains(p.Pinned, x) {
 			out = append(out, x)
 		}
 	}
@@ -126,6 +126,8 @@ type Post struct {
 	Gated bool
 	// LikesHidden: the owner hid the like and view counts.
 	LikesHidden bool
+	// ReelsOnly posts show in the reels tab and not in the grid.
+	ReelsOnly bool
 	// Deleted posts leave the grid; their page answers 404.
 	Deleted bool
 	// Page, when set, is what the post's page holds in place of the post

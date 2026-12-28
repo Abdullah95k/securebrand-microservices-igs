@@ -92,6 +92,31 @@ func (t *Tracker) Spawn(ctx context.Context, job string, taskIDs ...string) erro
 	return spawnScript.Run(ctx, t.r, []string{key(job, "spawned"), key(job, "pending"), key(job, "last")}, args...).Err()
 }
 
+// Claim reserves posts for who (a job's list) for ttl, and reports which of
+// them who holds: those nobody had, and its own from an earlier try. So a
+// post two lists show is started from one of them, and one that can't be
+// read isn't started again by every visit.
+func (t *Tracker) Claim(ctx context.Context, who string, ttl time.Duration, posts ...int64) ([]bool, error) {
+	if len(posts) == 0 {
+		return nil, nil
+	}
+	pipe := t.r.Pipeline()
+	held := make([]*redis.StringCmd, len(posts))
+	for i, p := range posts {
+		k := redisx.KeyPrefix + "started:" + strconv.FormatInt(p, 10)
+		pipe.SetNX(ctx, k, who, ttl)
+		held[i] = pipe.Get(ctx, k)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return nil, err
+	}
+	out := make([]bool, len(posts))
+	for i, h := range held {
+		out[i] = h.Val() == who
+	}
+	return out, nil
+}
+
 // Done marks a task finished and adds counters. When the job's pending count
 // reaches zero the job is queued for finalisation.
 func (t *Tracker) Done(ctx context.Context, job, taskID string, counters map[string]int64) (int64, error) {
