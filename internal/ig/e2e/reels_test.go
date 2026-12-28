@@ -2,11 +2,19 @@ package e2e
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
 
+	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/fakeig"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/httpapi"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/api"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/dispatch"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/stage"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/redisx"
 )
 
 // A scheduled run reads the reels tab only ig.schedule.reels_window back.
@@ -55,6 +63,9 @@ func TestReelsWindow(t *testing.T) {
 	}
 	if got := st[job].Counters["reels"]; got != int64(all) {
 		t.Errorf("full run read %d reels, want all %d", got, all)
+	}
+	if got := st[job].Counters["posts_from_reels"]; got != 0 {
+		t.Errorf("full run started %d reels again that the grid had started", got)
 	}
 	lastFull := reelsCursor(t, s, p.PK, "last_full_at")
 	if lastFull.IsZero() {
@@ -132,4 +143,134 @@ func reelsCursor(t *testing.T, s *Stack, pk int64, col string) time.Time {
 		return time.Time{}
 	}
 	return *at
+}
+
+// Reels that only the reels tab shows are read like any other post, at most
+// stage.MaxReelsStarted a visit: page, comments and refreshes. The next
+// visits take the rest; one whose page can't be read waits for a later full
+// pass; and the grid's own reels are read once, from the grid.
+func TestReelsOutsideTheGrid(t *testing.T) {
+	const hidden = 25
+	sp := spec()
+	sp.Profiles, sp.PostsPerProfile, sp.PostSpacing, sp.MaxComments, sp.Highlights, sp.GatedEvery = 1, 110, 4*time.Hour, 6, 0, 0
+	s := Start(t, Options{Spec: sp})
+	lim := s.Limits()
+	p := s.World.Profiles()[0]
+	reels, err := s.World.HideFromGrid(p.Username, hidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reels) != hidden || len(p.Reels()) < hidden+5 {
+		t.Fatalf("the world has %d reels, %d of them hidden from the grid", len(p.Reels()), len(reels))
+	}
+	gone := reels[2]
+	if err := s.World.SetPostPage(gone.PK, fakeig.PageEmpty); err != nil {
+		t.Fatal(err)
+	}
+	// read crawls the profile and checks how many reels it started.
+	read := func(what string, mode commonv1.CrawlMode, want int64) {
+		t.Helper()
+		job := s.Crawl(t, p.Username, mode, lim, nil)
+		if c := s.Wait(t, 3*time.Minute, job)[job].Counters; c["posts_from_reels"] != want {
+			t.Errorf("%s: %d reels started from the reels tab, want %d (counters %v)", what, c["posts_from_reels"], want, c)
+		}
+	}
+	stored := func(want int) {
+		t.Helper()
+		n := -1
+		for deadline := time.Now().Add(20 * time.Second); n != want; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d posts stored as found in the reels tab, want %d", n, want)
+			}
+			n = count(t, s, `SELECT count(*) FROM posts WHERE discovered_via = 'reels'`)
+		}
+	}
+
+	read("first visit", full, stage.MaxReelsStarted)
+	stored(stage.MaxReelsStarted - 1)
+	if !reelsCursor(t, s, p.PK, "last_full_at").IsZero() {
+		t.Error("the tab counts as read in full though reels were left over")
+	}
+	read("second visit", incremental, hidden-stage.MaxReelsStarted)
+	stored(hidden - 1)
+	if reelsCursor(t, s, p.PK, "last_full_at").IsZero() {
+		t.Error("the tab doesn't count as read in full though every reel was started")
+	}
+	read("third visit, the whole tab", full, 0)
+
+	for _, x := range reels {
+		if x == gone {
+			if n := count(t, s, `SELECT count(*) FROM posts WHERE media_pk = $1`, x.PK); n != 0 {
+				t.Error("a reel whose page shows nothing was stored")
+			}
+			continue
+		}
+		comments(t, s, x.PK, len(x.Comments))
+		if n := count(t, s, `SELECT count(*) FROM posts WHERE media_pk = $1 AND taken_at = $2 AND product_type = 'clips' AND status = 'visible'`, x.PK, x.TakenAt); n != 1 {
+			t.Errorf("reel %d isn't stored as a visible reel of its own time", x.PK)
+		}
+	}
+	if n := count(t, s, `SELECT count(*) FROM posts WHERE discovered_via = 'grid'`); n != len(p.Grid()) {
+		t.Errorf("%d posts stored as the grid's, want %d", n, len(p.Grid()))
+	}
+	checkOneTime(t, s)
+
+	// The page is back, and the week after which it is tried again is over.
+	if err := s.World.SetPostPage(gone.PK, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Redis.Del(context.Background(), fmt.Sprintf("%sstarted:%d", redisx.KeyPrefix, gone.PK)).Result(); err != nil || n != 1 {
+		t.Fatalf("the reel wasn't noted as started (%d, %v)", n, err)
+	}
+	read("a week later", full, 1)
+	stored(hidden)
+	comments(t, s, gone.PK, len(gone.Comments))
+}
+
+// An account whose grid comes back empty has its reels read from the reels
+// tab; a scheduled refresh reads them again and they stay the reels tab's.
+func TestReelsOfAnAccountWithoutAGrid(t *testing.T) {
+	sp := spec()
+	sp.Profiles, sp.PostsPerProfile, sp.Highlights, sp.GatedEvery = 1, 12, 0, 0
+	s := Start(t, Options{Spec: sp, Exits: 3})
+	s.StartScheduler()
+	p := s.World.Profiles()[0]
+	if err := s.World.SetEmptyLists(p.Username, 2, false); err != nil {
+		t.Fatal(err)
+	}
+	var reg struct {
+		BackfillJob *dispatch.Job `json:"backfill_job"`
+	}
+	if code := s.Do(t, s.Key(t, api.ScopeProfilesWrite, httpapi.ScopeDataRead), "POST", "/v1/profiles",
+		map[string]any{"profile": p.Username}, &reg); code != http.StatusCreated {
+		t.Fatalf("register: %d", code)
+	}
+	if st := s.WaitStatus(t, reg.BackfillJob.ID.String(), 2*time.Minute); st != "completed" {
+		t.Fatalf("backfill %s", st)
+	}
+	reel := p.Reels()[0]
+	for _, x := range p.Reels() {
+		comments(t, s, x.PK, len(x.Comments))
+	}
+	want := len(p.Reels())
+	if all, reels := count(t, s, `SELECT count(*) FROM posts`), count(t, s, `SELECT count(*) FROM posts WHERE discovered_via = 'reels'`); all != want || reels != want {
+		t.Errorf("%d posts stored, %d of them as the reels tab's, want the %d reels", all, reels, want)
+	}
+
+	// The reel's refresh: its new comments are read, and it stays what it is.
+	if err := s.World.SetEmptyLists(p.Username, -1, false); err != nil {
+		t.Fatal(err)
+	}
+	before := len(reel.Comments)
+	if err := s.World.AddComments(reel.PK, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(context.Background(), `UPDATE post_refresh SET next_refresh_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	visit(t, s)
+	comments(t, s, reel.PK, before+3)
+	if n := count(t, s, `SELECT count(*) FROM posts WHERE discovered_via = 'reels'`); n != want {
+		t.Errorf("%d posts are the reels tab's after a refresh, want %d", n, want)
+	}
 }

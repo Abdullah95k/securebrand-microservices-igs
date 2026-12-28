@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/jobs"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/discovery"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/emit"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/task"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/kafka"
@@ -443,6 +445,43 @@ func (d *Deps) saveReelsPass(ctx context.Context, userPK int64, full bool) error
 			last_incremental_at = COALESCE(EXCLUDED.last_incremental_at, crawl_cursors.last_incremental_at),
 			updated_at = now()`, userPK, full)
 	return err
+}
+
+// notStored are the reels that aren't among the stored posts.
+func (d *Deps) notStored(ctx context.Context, reels []parse.Reel) ([]parse.Reel, error) {
+	pks := make([]int64, len(reels))
+	for i, r := range reels {
+		pks[i] = r.MediaPK
+	}
+	rows, err := d.DB.Query(ctx, `SELECT media_pk FROM post_index WHERE media_pk = ANY($1)`, pks)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, err
+	}
+	var out []parse.Reel
+	for _, r := range reels {
+		if !slices.Contains(stored, r.MediaPK) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// claimReels notes the reels a grid page starts, so that the reels tab,
+// which shows them too, doesn't start them again before they are stored.
+func (d *Deps) claimReels(ctx context.Context, job string, posts []*igstaskv1.Task) {
+	var reels []int64
+	for _, p := range posts {
+		if sc := p.GetPost(); sc.MediaType == igv1.MediaType_MEDIA_TYPE_VIDEO {
+			reels = append(reels, sc.MediaPk)
+		}
+	}
+	if _, err := d.Jobs.Claim(ctx, "grid:"+job, reelRetry, reels...); err != nil {
+		slog.Warn("profile: reels of the grid not noted; the reels tab may start them again", "err", err)
+	}
 }
 
 // keepRaw offers a page load's HTML to the raw responses, read by parser,

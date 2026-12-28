@@ -76,8 +76,8 @@ func (MediaType) EnumDescriptor() ([]byte, []int) {
 	return file_securebrand_ig_v1_post_proto_rawDescGZIP(), []int{0}
 }
 
-// How the crawl found the post. GRID now; TAGGED and REELS kept for later
-// sources without a breaking change.
+// How the crawl found the post: in the grid, or, for a reel the grid doesn't
+// show, in the reels tab. TAGGED is kept for a later source.
 type DiscoveredVia int32
 
 const (

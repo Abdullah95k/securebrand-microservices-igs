@@ -435,6 +435,9 @@ func (s *PostStage) publish(ctx context.Context, t *igstaskv1.Task, sc *igstaskv
 	if p.ProductType == "clips" && p.DiscoveredVia == igv1.DiscoveredVia_DISCOVERED_VIA_UNSPECIFIED {
 		p.DiscoveredVia = igv1.DiscoveredVia_DISCOVERED_VIA_GRID
 	}
+	if sc.DiscoveredVia != igv1.DiscoveredVia_DISCOVERED_VIA_UNSPECIFIED {
+		p.DiscoveredVia = sc.DiscoveredVia
+	}
 	src := emit.Source{JobID: t.JobId, Query: "post_page", ParserVersion: parse.PostVersion, Mode: t.Mode, RawRef: rawRef}
 	b := d.Producer.NewBatch()
 	if err := d.Emit.Post(ctx, b, src, p); err != nil {
@@ -610,12 +613,16 @@ func (s *PostStage) walled(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1
 		MediaType: sc.MediaType, ProductType: sc.ProductType, Permalink: sc.Permalink,
 		DiscoveredVia: igv1.DiscoveredVia_DISCOVERED_VIA_GRID,
 		Status:        igv1.PostStatus_POST_STATUS_UNAVAILABLE, StatusReason: ReasonLoginWall}
+	src := emit.Source{JobID: t.JobId, Query: "grid", Mode: t.Mode}
+	if sc.DiscoveredVia == igv1.DiscoveredVia_DISCOVERED_VIA_REELS {
+		p.DiscoveredVia, src.Query = sc.DiscoveredVia, "reels"
+	}
 	if t.Mode == commonv1.CrawlMode_CRAWL_MODE_FULL {
 		pinned := sc.Pinned
 		p.IsPinned = &pinned
 	}
 	b := d.Producer.NewBatch()
-	if err := d.Emit.Post(ctx, b, emit.Source{JobID: t.JobId, Query: "grid", Mode: t.Mode}, p); err != nil {
+	if err := d.Emit.Post(ctx, b, src, p); err != nil {
 		return retry(t, "", "30s", err.Error(), c)
 	}
 	if err := b.Wait(ctx); err != nil {

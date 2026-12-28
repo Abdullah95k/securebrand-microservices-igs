@@ -15,8 +15,8 @@ enum MediaType {
   MEDIA_TYPE_CAROUSEL = 8;
 }
 
-// How the crawl found the post. GRID now; TAGGED and REELS kept for later
-// sources without a breaking change.
+// How the crawl found the post: in the grid, or, for a reel the grid doesn't
+// show, in the reels tab. TAGGED is kept for a later source.
 enum DiscoveredVia {
   DISCOVERED_VIA_UNSPECIFIED = 0;
   DISCOVERED_VIA_GRID = 1;

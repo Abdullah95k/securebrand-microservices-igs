@@ -71,7 +71,8 @@ without names (D8).
   `Highlight` (with items). Fields Instagram may stop serving are optional or
   nullable. Room for later, without a breaking change: `Comment` has
   `parent_comment_pk` and `depth` from the start; `Post` has
-  `discovered_via` (`GRID` now; `TAGGED` and `REELS` reserved); further counts
+  `discovered_via` (`GRID`; `REELS` for a reel only the reels tab
+  shows, since 28 December 2026; `TAGGED` reserved); further counts
   arrive as new fields.
 * **`securebrand.igs.task.v1`** (internal, never public): igs's task envelope.
   It keeps fbs's generic fields with the same names and numbers (task and
