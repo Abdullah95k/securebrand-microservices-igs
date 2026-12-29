@@ -386,9 +386,10 @@ func restState(s breaker.State) string {
 
 // staticBuckets names each endpoint's bucket "<tier>/b<n>", numbering the
 // distinct groups in list order. A group is the /24 of an IPv4 endpoint (the
-// /48 of an IPv6 one), else its host and port: a provider that names its
-// exits by port on one host gives each port its own exit IP, so one blocked
-// port must not cool down the others.
+// /48 of an IPv6 one), else its host, port and user name: a provider that
+// names its exits by port on one host gives each port of each package (a
+// login) its own exit IP, so one that is blocked must not cool down the
+// others.
 func staticBuckets(tier string, endpoints []string) []string {
 	n := map[string]int{}
 	out := make([]string, len(endpoints))
@@ -409,7 +410,7 @@ func staticGroup(raw string) string {
 	if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
 		host = u.Hostname()
 		if net.ParseIP(host) == nil && u.Port() != "" {
-			return net.JoinHostPort(host, u.Port())
+			return u.User.Username() + "@" + net.JoinHostPort(host, u.Port())
 		}
 	}
 	if ip := net.ParseIP(host); ip != nil {
