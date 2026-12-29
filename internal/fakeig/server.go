@@ -687,7 +687,7 @@ func (s *Server) emptyList(w http.ResponseWriter, p *Profile, offset, size int, 
 }
 
 func (s *Server) writeGrid(w http.ResponseWriter, p *Profile, offset, size int, id *ident, wrap func(any) any) {
-	if k := s.opts.Faults.GridWallAfter; k > 0 && offset >= k {
+	if k := max(s.opts.Faults.GridWallAfter, int(p.gridWall.Load())); k > 0 && offset >= k {
 		page(w, http.StatusOK, `<html><form action="/accounts/login/ajax/" method="post"></form></html>`)
 		return
 	}

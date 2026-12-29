@@ -80,6 +80,9 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 	// is the post's detail. A blocked load, or a page gated for this
 	// identity, fails over to another exit.
 	for first || !id.Bootstrapped() {
+		if sc.Missing && !d.lookLoad(ctx, sc, c) {
+			return done(c)
+		}
 		pl, err := d.load(ctx, id, sc.Permalink, t.Lane)
 		c["page_loads"]++
 		if pl != nil {
@@ -106,6 +109,13 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 				reason, outcome := ReasonNotFound, "gone"
 				if res.Private {
 					reason, outcome = ReasonPrivate, "private"
+					if sc.Missing {
+						// The whole account is closed, and its profile says
+						// so: that tells nothing of this post.
+						metrics.ParseTotal.WithLabelValues("post", "1", outcome).Inc()
+						c["posts_private"]++
+						return done(c)
+					}
 				}
 				k, _ := d.storedKind(ctx, sc.MediaPk)
 				// A private post's page says so itself: one look settles it.
@@ -140,6 +150,10 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 					// age-gated or otherwise closed to logged-out readers.
 					c["posts_gated"]++
 					metrics.PostPageUnread.WithLabelValues(res.Held).Inc()
+					if sc.Missing {
+						d.looked(ctx, sc, missingShown)
+						return done(c)
+					}
 					_, _ = d.Jobs.SetPost(ctx, t.JobId, sc.MediaPk, createdUnix, sc.ReportedCommentCount, jobs.PostGated)
 					return s.walled(ctx, t, sc, c)
 				}
@@ -158,6 +172,11 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 			out, stop := s.publish(ctx, t, sc, res, pageRef, c)
 			if stop {
 				return out
+			}
+			if sc.Missing {
+				c["posts_missing_shown"]++
+				d.looked(ctx, sc, missingShown)
+				return done(c)
 			}
 			embedded = res.Comments
 			// From here on the post has one time, the page's, whatever the
@@ -515,6 +534,9 @@ func (s *PostStage) unavailable(ctx context.Context, t *igstaskv1.Task, sc *igst
 		c["posts_private"]++
 	} else {
 		c["posts_unavailable"]++
+		if sc.Missing {
+			c["posts_missing_gone"]++
+		}
 	}
 	if sc.TakenAt == nil {
 		sc.TakenAt = timestampFromPK(sc.MediaPk)

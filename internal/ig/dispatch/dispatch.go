@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -274,6 +275,15 @@ func (d *Dispatcher) Create(ctx context.Context, r Request) (*Job, bool, error) 
 			d.fail(ctx, id, err)
 			return nil, false, err
 		}
+	}
+	// What this visit reads anyway isn't looked for when the list doesn't
+	// show it.
+	pks := make([]int64, len(r.Posts))
+	for i, p := range r.Posts {
+		pks[i] = p.Scope.MediaPk
+	}
+	if _, err := d.Jobs.Look(ctx, "visit:"+id.String(), time.Hour, pks...); err != nil {
+		slog.Warn("dispatch: posts of the visit not noted", "job", id, "err", err)
 	}
 	ids := make([]string, len(roots))
 	recs := make([]*kgo.Record, len(roots))

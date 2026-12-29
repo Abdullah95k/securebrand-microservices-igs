@@ -342,7 +342,7 @@ Nothing about discovery is published to Kafka today. `discovery.candidate.v1` do
 - Caption edits: detected when a re-read (within 7 days) returns a new caption. The old one goes to `post_edits`, and a new version is published.
 - Comment edits: detected the same way (`comment_edits`, `edit_count`, `edited_at`).
 - Bio and link changes: a new version is published; Postgres keeps the latest only.
-- Post deletion: a re-read that finds the post gone marks it `unavailable` (deleted, archived or private; Instagram doesn't say which). Within the 7-day refresh window, and at the post's one full re-read at 30 days (REQ-008 fix 14).
+- Post deletion: a re-read that finds the post gone marks it `unavailable` (deleted, archived or private; Instagram doesn't say which). Within the 7-day refresh window, at the post's one full re-read at 30 days (REQ-008 fix 14), and since 29 December 2026 at any age: a stored post its account's list no longer shows has its page opened (each visit for the list's first page, weekly for the rest; at most 200 page loads a day).
 - Comment deletion (REQ-008 fix 14): after a read of a post's comments from the first page to the last, whose comments and reply counts add up to the post's count, the stored comments it no longer returned are marked `deleted` (text kept) and published. Such reads: a refresh that finds fewer comments than before, full runs, and the 30-day re-read.
 - Speed: as fast as the re-read schedule: about 3 h, 9 h, 21 h, 45 h and 93 h after posting on the 3-hour tier.
 

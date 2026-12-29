@@ -97,13 +97,17 @@ func (t *Tracker) Spawn(ctx context.Context, job string, taskIDs ...string) erro
 // post two lists show is started from one of them, and one that can't be
 // read isn't started again by every visit.
 func (t *Tracker) Claim(ctx context.Context, who string, ttl time.Duration, posts ...int64) ([]bool, error) {
+	return t.claim(ctx, "started:", who, ttl, posts)
+}
+
+func (t *Tracker) claim(ctx context.Context, what, who string, ttl time.Duration, posts []int64) ([]bool, error) {
 	if len(posts) == 0 {
 		return nil, nil
 	}
 	pipe := t.r.Pipeline()
 	held := make([]*redis.StringCmd, len(posts))
 	for i, p := range posts {
-		k := redisx.KeyPrefix + "started:" + strconv.FormatInt(p, 10)
+		k := redisx.KeyPrefix + what + strconv.FormatInt(p, 10)
 		pipe.SetNX(ctx, k, who, ttl)
 		held[i] = pipe.Get(ctx, k)
 	}

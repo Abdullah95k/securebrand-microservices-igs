@@ -26,6 +26,9 @@ func TestIGDefaults(t *testing.T) {
 	}
 	// The reels tab: 7 days back on a scheduled run, all of it weekly (the
 	// owner, 2026-11-06).
+	if g.Schedule.GridFullEvery != 7*24*time.Hour {
+		t.Fatalf("the whole list every %s", g.Schedule.GridFullEvery)
+	}
 	if g.Schedule.ReelsWindow != 7*24*time.Hour || g.Schedule.ReelsFullEvery != 7*24*time.Hour {
 		t.Fatalf("reels: window %s, full every %s", g.Schedule.ReelsWindow, g.Schedule.ReelsFullEvery)
 	}
@@ -95,6 +98,7 @@ func TestIGValidate(t *testing.T) {
 		{"interval", func(c *Config) { c.IG.Schedule.Interval = 10 * time.Minute }, "ig.schedule.interval"},
 		{"refresh", func(c *Config) { c.IG.Schedule.ProfileRefresh = time.Hour }, "ig.schedule.profile_refresh"},
 		{"reels window", func(c *Config) { c.IG.Schedule.ReelsWindow = -time.Hour }, "ig.schedule.reels_window"},
+		{"the whole list", func(c *Config) { c.IG.Schedule.GridFullEvery = time.Hour }, "ig.schedule.grid_full_every"},
 		{"reels full pass", func(c *Config) { c.IG.Schedule.ReelsFullEvery = 0 }, "ig.schedule.reels_window"},
 		{"resting share", func(c *Config) { c.IG.Discovery.Enabled = true; c.IG.Discovery.HoldRestingShare = 1.5 }, "ig.discovery.hold_resting_share"},
 		{"exit share", func(c *Config) { c.IG.Discovery.Enabled = true; c.IG.Discovery.ExitShare = -0.1 }, "ig.discovery.exit_share"},
