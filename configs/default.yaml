@@ -167,8 +167,8 @@ fb:
     #   country: us
     routing:
       default: [direct]
-    # Circuit breaker per exit bucket (a static endpoint's /24, or a gateway
-    # and country): one blocked or failing too often gets no new identities
+    # Circuit breaker per exit bucket (a static endpoint's /24, or its host,
+    # port and user name; a gateway and country): one blocked or failing too often gets no new identities
     # until its cooldown ends, then a single probe identity.
     breaker:
       window: 1m

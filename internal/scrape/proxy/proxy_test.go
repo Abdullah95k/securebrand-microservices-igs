@@ -40,13 +40,13 @@ func block(p *Pool, ep Endpoint, n int) {
 }
 
 // Buckets group endpoints by /24 (IPv4), /48 (IPv6) or, for a host that
-// names its exits by port, host and port; they are numbered in list order
-// and named by tier and number, never by address.
+// names its exits by port, host, port and user name; they are numbered in
+// list order and named by tier and number, never by address or login.
 func TestBuckets(t *testing.T) {
 	for raw, want := range map[string]string{
 		"http://u:p@203.0.113.10:8000":  "203.0.113.0/24",
-		"http://proxy.example:8000":     "proxy.example:8000",
-		"http://u:p@proxy.example:8001": "proxy.example:8001",
+		"http://proxy.example:8000":     "@proxy.example:8000",
+		"http://u:p@proxy.example:8001": "u@proxy.example:8001",
 		"http://proxy.example":          "proxy.example",
 		"socks5://[2001:db8::1]:1080":   "2001:db8::/48",
 	} {
@@ -55,8 +55,10 @@ func TestBuckets(t *testing.T) {
 		}
 	}
 	got := staticBuckets("isp", []string{"http://u:p@203.0.113.10:8000", "http://u:p@198.51.100.7:8000",
-		"http://u:p@203.0.113.11:8000", "http://u:p@proxy.example:8001", "http://u:p@proxy.example:8002"})
-	if want := []string{"isp/b1", "isp/b2", "isp/b1", "isp/b3", "isp/b4"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		"http://u:p@203.0.113.11:8000", "http://u:p@proxy.example:8001", "http://u:p@proxy.example:8002",
+		// Another package on the same host and ports.
+		"http://user2:p@proxy.example:8001", "http://user2:p@proxy.example:8002", "http://u:p@proxy.example:8001"})
+	if want := []string{"isp/b1", "isp/b2", "isp/b1", "isp/b3", "isp/b4", "isp/b5", "isp/b6", "isp/b3"}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("staticBuckets = %v, want %v", got, want)
 	}
 	p := testPool(t)
@@ -65,8 +67,8 @@ func TestBuckets(t *testing.T) {
 		t.Fatalf("%+v %v", ep, err)
 	}
 	for _, b := range append(got, ep.Bucket, ep.Exit()) {
-		if strings.ContainsAny(b, ":.") || strings.Contains(b, "example") {
-			t.Errorf("%q names an address", b)
+		if strings.ContainsAny(b, ":.") || strings.Contains(b, "example") || strings.Contains(b, "user2") {
+			t.Errorf("%q names an address or a login", b)
 		}
 	}
 }
