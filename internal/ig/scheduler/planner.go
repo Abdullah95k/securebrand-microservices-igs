@@ -188,6 +188,9 @@ func (p *Planner) batch(ctx context.Context, n int, stretch float64) (int, error
 			slog.Warn("planner: stored options rejected; using the defaults", d.account(), "err", err)
 			lim, _ = dispatch.Limits(p.Cfg, dispatch.CrawlOptions{})
 		}
+		if age := int64(dispatch.LowTierAge.Seconds()); d.tier == dispatch.TierLow && (lim.MaxAgeSeconds == 0 || lim.MaxAgeSeconds > age) {
+			lim.MaxAgeSeconds = age
+		}
 		var posts []dispatch.PostRoot
 		var refreshed []int64
 		hot := d.tier == dispatch.TierHot && g.HotComments.EveryCheckFor > 0
