@@ -161,6 +161,11 @@ type IGSchedule struct {
 	// max_age_days on every run.
 	ReelsWindow    time.Duration `koanf:"reels_window"`
 	ReelsFullEvery time.Duration `koanf:"reels_full_every"`
+	// GridFullEvery: once so often per profile, a scheduled run reads the
+	// list of posts on behind the newest known one, as far back as posts are
+	// stored, to find those it no longer shows (owner, 29 December 2026: once
+	// a week). 0: never; the pages every run reads are compared all the same.
+	GridFullEvery time.Duration `koanf:"grid_full_every"`
 	// MinInterval floors any profile's interval (the hot tier, a custom
 	// interval).
 	MinInterval time.Duration `koanf:"min_interval"`
@@ -464,6 +469,9 @@ func (c *Config) validateIG() []error {
 	}
 	if g.Schedule.ReelsWindow < 0 || (g.Schedule.ReelsWindow > 0 && g.Schedule.ReelsFullEvery <= 0) {
 		errs = append(errs, errors.New("ig.schedule.reels_window must not be negative, and with a window reels_full_every must be > 0"))
+	}
+	if e := g.Schedule.GridFullEvery; e < 0 || (e > 0 && e < 24*time.Hour) {
+		errs = append(errs, errors.New("ig.schedule.grid_full_every must be 0 or at least 24h"))
 	}
 	if g.Schedule.Jitter < 0 || g.Schedule.Jitter >= 0.5 {
 		errs = append(errs, errors.New("ig.schedule.jitter must be in [0, 0.5)"))

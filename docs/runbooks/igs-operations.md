@@ -493,6 +493,30 @@ The list of posts has no time of publication, only the post's ID, which holds wh
 - A job counts them as `posts_late`. A few a day are normal: about 1 in 20 reels and 1 in 40 other posts have an ID more than an hour early, and only those overtaken by another post of the same account count.
 - `igs:started:<media id>` (6 days, in Valkey) notes every post the list starts, so one whose page shows nothing isn't tried again by every visit.
 
+## Deleted posts
+
+Since 29 December 2026 (the owner's decision) igs notices a deleted post of any age, not only at its refreshes and its re-read at 30 days. Nothing stored is removed: the post is marked `unavailable` (`status_reason` `not_found`) with the time it was noticed, and its text, counts and comments stay. It is published once on `content.post.v1`, as before.
+
+1. **Compare.** Every visit compares the pages of the list it reads anyway with the stored posts. A stored post that belongs there and isn't shown is missing. Reels that only the reels tab shows are looked for in that tab.
+2. **Once a week** (`ig.schedule.grid_full_every`, 168h) a visit reads the list on, as far back as posts are stored. That is the only extra reading of lists. `crawl_cursors`, scope `profile_list`, has the last such read in `last_full_at`, and in `last_incremental_at` the last one that broke off (tried again a day later). An account whose list was never read so has its day of the week by its ID, so they don't all come on the first day.
+3. **Look.** A missing post's own page is opened, without its comments. Only a page that says the post is gone marks it, by the same rules as a refresh.
+
+What it may cost: at most 20 missing posts a visit (`stage.MaxMissingPerVisit`) and **200 page loads a day for all visits together** (`stage.MissingLoadsPerDay`, the owner's number, by UTC day). Every load is taken from the day's count before it is made (`igs:missingloads:<yyyymmdd>` in Valkey), and without Valkey none is made. The rest waits for the next day.
+
+- A job counts `posts_missing` (looked for), `posts_missing_gone` (page gone, marked), `posts_missing_shown` (page still there: the account only keeps it out of its list) and `posts_missing_later` (left for a later visit by the limits). `grid_full_passes` counts the weekly reads.
+- `igs:missing:<media id>` keeps a post from being looked for again: for a day, or for 30 days if its page is there.
+- **No false alarm:** a list that broke off, ended with an error or lost a page isn't compared. A private or unavailable account's posts aren't looked for, and a page that says "private" marks nothing.
+- **An empty list** is what an account that deleted everything shows, and also what Instagram has answered for accounts with posts. So a visit then looks for 3 posts only (`stage.MaxMissingEmpty`).
+- How many posts each account lost in a day (a marked post isn't read again, so `last_seen_at` is when it was noticed):
+
+  ```sql
+  SELECT owner_pk, (last_seen_at AT TIME ZONE 'Asia/Baghdad')::date AS day, count(*) FROM ig.posts
+  WHERE status = 'unavailable' AND status_reason = 'not_found' GROUP BY 1, 2 HAVING count(*) >= 10 ORDER BY 2 DESC, 3 DESC;
+  ```
+
+- `ig.schedule.grid_full_every: 0` stops the weekly read; `scheduler.post_refresh.detect_deletions: false` stops all of it.
+- Not covered: posts deleted before igs first read the account, and an archived post that its owner shows again stays marked.
+
 ## Reels that only the reels tab shows
 
 An account can keep a reel out of its grid. Since 28 December 2026 igs reads such a reel like any other post: when the reels tab shows a reel that is neither stored nor started from the grid, the visit starts its page and comments, at most 20 a visit (`stage.MaxReelsStarted`; the owner's number).
@@ -768,7 +792,7 @@ The planner runs each scheduled profile at its tier's interval, and its profile 
 **Deletions** (REQ-008 fix 14). igs marks what disappears and never removes what it stored:
 - A **comment** is marked `deleted` (with `deleted_at`; its text and history stay) when a complete read of its post no longer returns it. A read counts only if it went from the first page to the last and the comments it returned, each with its reply count, add up to the post's comment count from the same read (`scheduler.post_refresh.deletion_count_slack`, 0: exactly). Otherwise Instagram may have answered partly and nothing is inferred (`igs_deletion_checks_total{outcome="skipped_partial"}`).
 - Such reads happen when a scheduled refresh finds **fewer comments than last time** (it then reads them all), on full runs of known posts, and on each post's **one full re-read at 30 days** (`ig.schedule.post_recheck_after`, at most `post_recheck_per_run` (10) a run, for a week after that age; `posts.rechecked_at`).
-- The re-read also marks a **post** whose page is gone `unavailable`.
+- The re-read also marks a **post** whose page is gone `unavailable`. Older ones are found by comparing lists: "Deleted posts" below.
 - The job's end publishes each deleted comment on `ig.comment.v1` (status deleted, no text) and counts them (`comments_deleted`). A comment seen again later becomes visible again.
 - `scheduler.post_refresh.detect_deletions: false` turns the check off.
 

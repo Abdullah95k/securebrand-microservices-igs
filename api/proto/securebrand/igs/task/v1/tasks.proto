@@ -118,6 +118,9 @@ message PostScope {
   string product_type = 12;
   // Where the post was found, when not in the grid (published with it).
   securebrand.ig.v1.DiscoveredVia discovered_via = 13;
+  // A stored post its account's list no longer shows: only its page is
+  // read, to tell whether the post is gone.
+  bool missing = 14;
 }
 
 message MediaScope {

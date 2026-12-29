@@ -136,6 +136,19 @@ func (w *World) DeletePost(pk int64) error {
 	return nil
 }
 
+// Unlist takes a post out of its account's grid and reels tab; its page
+// stays.
+func (w *World) Unlist(pk int64) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	post := w.posts[pk]
+	if post == nil {
+		return errors.New("fakeig: no post")
+	}
+	post.Unlisted = true
+	return nil
+}
+
 // SetPostPage makes a post's page hold something else in place of the post
 // (Page*; empty: the post again).
 func (w *World) SetPostPage(pk int64, page string) error {
@@ -222,6 +235,19 @@ func (w *World) SetEmptyLists(username string, n int, withError bool) error {
 	}
 	p.listError.Store(withError)
 	p.emptyLists.Store(int64(n))
+	return nil
+}
+
+// SetGridWall walls the profile's grid pages that start at or past this many
+// posts (0: none), as Faults.GridWallAfter does every profile's.
+func (w *World) SetGridWall(username string, after int) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.byName[username]
+	if p == nil {
+		return errors.New("fakeig: no profile " + username)
+	}
+	p.gridWall.Store(int64(after))
 	return nil
 }
 

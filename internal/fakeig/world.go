@@ -68,6 +68,8 @@ type Profile struct {
 	emptyLists atomic.Int64
 	listError  atomic.Bool
 	emptyAbove atomic.Int64
+	// gridWall: SetGridWall.
+	gridWall atomic.Int64
 	// gone: SetGone; reshaped: SetListReshaped.
 	gone     atomic.Bool
 	reshaped atomic.Bool
@@ -77,7 +79,7 @@ type Profile struct {
 func (p *Profile) Reels() []*Post {
 	var out []*Post
 	for _, x := range p.Posts {
-		if x.MediaType == 2 && !x.Deleted {
+		if x.MediaType == 2 && !x.Deleted && !x.Unlisted {
 			out = append(out, x)
 		}
 	}
@@ -89,12 +91,12 @@ func (p *Profile) Reels() []*Post {
 func (p *Profile) Grid() []*Post {
 	var out []*Post
 	for _, x := range p.Pinned {
-		if !x.Deleted && !x.ReelsOnly {
+		if !x.Deleted && !x.ReelsOnly && !x.Unlisted {
 			out = append(out, x)
 		}
 	}
 	for _, x := range p.Posts {
-		if !x.Deleted && !x.ReelsOnly && !slices.Contains(p.Pinned, x) {
+		if !x.Deleted && !x.ReelsOnly && !x.Unlisted && !slices.Contains(p.Pinned, x) {
 			out = append(out, x)
 		}
 	}
@@ -131,6 +133,8 @@ type Post struct {
 	LikesHidden bool
 	// ReelsOnly posts show in the reels tab and not in the grid.
 	ReelsOnly bool
+	// Unlisted posts show in neither, though their page is there.
+	Unlisted bool
 	// Deleted posts leave the grid; their page answers 404.
 	Deleted bool
 	// Page, when set, is what the post's page holds in place of the post

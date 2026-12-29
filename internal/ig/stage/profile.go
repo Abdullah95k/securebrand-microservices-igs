@@ -232,6 +232,9 @@ func (s *ProfileStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 			slog.Warn("profile: checkpoint save failed", "err", err)
 		}
 	}
+	if o := s.missing(ctx, t, sc, &st, c); o != nil {
+		return *o
+	}
 	return done(c)
 }
 
@@ -742,9 +745,11 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 		}
 		c["pages_fetched"]++
 		if cur != "" {
+			d.endListed(ctx, t.JobId, listGrid, true)
 			return s.endGrid(ctx, t, sc, st, c, "end")
 		}
 		st.Extra["empty"] = "1"
+		d.emptyListed(ctx, t.JobId, listGrid)
 		return s.endGrid(ctx, t, sc, st, c, "empty")
 	}
 	if st.Extra["list"] != "" {
@@ -752,6 +757,7 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 			"exit", proxy.ExitLabel(id.Endpoint.Exit()))
 	}
 	settle(st, "list")
+	d.listedGrid(ctx, t.JobId, cur == "", res.Items)
 	watermark := s.watermarkFor(ctx, t, sc)
 	now := d.now()
 	var maxAge time.Time
@@ -762,9 +768,11 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	stop := ""
 	// The page is read to its end: a post published late stands above known
 	// ones though its time is older, and new ones can stand below it. The
-	// list goes on behind the page only while nothing on it is known.
+	// list goes on behind the page only while nothing on it is known, and
+	// once a week to compare it with the stored posts.
 	late, known := d.latePosts(ctx, t.JobId, res.Items, watermark)
-	if known {
+	back, whole := s.gridBack(ctx, t, sc, st)
+	if known && !whole {
 		stop = "watermark"
 	}
 	for _, it := range res.Items {
@@ -806,6 +814,9 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 			}
 		}
 	}
+	if whole && stop == "" && behind(res.Items, back) {
+		stop = "age"
+	}
 	d.claimPosts(ctx, t.JobId, children)
 	if err := d.spawn(ctx, children...); err != nil {
 		o := retry(t, st.Cursor, "30s", err.Error(), c)
@@ -813,6 +824,9 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	}
 	c["posts"] += int64(len(children))
 	c["pages_fetched"]++
+	if stop != "" || res.Ends() {
+		d.endListed(ctx, t.JobId, listGrid, res.Ends())
+	}
 	switch {
 	case stop != "":
 		if stop == "cap" {
@@ -882,6 +896,17 @@ func (s *ProfileStage) endGrid(ctx context.Context, t *igstaskv1.Task, sc *igsta
 	if err := s.D.saveWatermark(ctx, sc.UserPk, newest, oldest, state, why, t.Mode == commonv1.CrawlMode_CRAWL_MODE_FULL); err != nil {
 		slog.Warn("profile: watermark", "profile", sc.UserPk, "err", err)
 	}
+	// A full run reads the whole list too, unless it was asked for less.
+	_, whole := s.gridBack(ctx, t, sc, st)
+	if whole || (t.Mode == commonv1.CrawlMode_CRAWL_MODE_FULL && t.Limits.GetMaxAgeSeconds() >= int64(s.D.Cfg.IG.Limits.MaxAgeDays)*86400) {
+		read := why == "end" || why == "age"
+		if err := s.D.saveListPass(ctx, sc.UserPk, read, why); err != nil {
+			slog.Warn("profile: whole list", plog.Account(sc.UserPk, sc.ProfileRef), "err", err)
+		}
+		if read && whole {
+			c["grid_full_passes"]++
+		}
+	}
 	if t.Limits.GetIncludeReels() && st.Extra["user_id"] != "" {
 		st.Cursor = phaseReels + ":"
 		if st.Extra == nil {
@@ -935,6 +960,7 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 	} else {
 		settle(st, "reels_list")
 	}
+	d.listedReels(ctx, t.JobId, cur == "", res.Reels)
 	var maxAge time.Time
 	if a := t.Limits.GetMaxAgeSeconds(); a > 0 {
 		maxAge = d.now().Add(-time.Duration(a) * time.Second)
@@ -976,6 +1002,9 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 		return o
 	}
 	if old || !res.PageInfo.HasNext || res.PageInfo.EndCursor == "" {
+		if !broken {
+			d.endListed(ctx, t.JobId, listReels, res.Ends())
+		}
 		st.Cursor = phaseEnd
 		if full {
 			c["reels_full_passes"]++

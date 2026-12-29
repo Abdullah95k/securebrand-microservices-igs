@@ -115,6 +115,23 @@ func NewPost(parent *igstaskv1.Task, mode commonv1.CrawlMode, s *igstaskv1.PostS
 	})
 }
 
+// NewMissing creates the task that opens the page of a stored post its
+// account's list no longer shows, for nothing but to tell whether it is
+// gone. It is a stream of its own: the job may be refreshing the same post.
+func NewMissing(parent *igstaskv1.Task, s *igstaskv1.PostScope) *igstaskv1.Task {
+	s.Missing = true
+	lim := &igstaskv1.Limits{}
+	if parent.Limits != nil {
+		lim = proto.Clone(parent.Limits).(*igstaskv1.Limits)
+	}
+	lim.IncludeComments, lim.IncludeMedia = false, false
+	return Finalize(&igstaskv1.Task{
+		JobId: parent.JobId, Lane: parent.Lane, Kind: igstaskv1.Kind_KIND_POST, Mode: commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL,
+		LineageId: hashID("missing", parent.JobId, strconv.FormatInt(s.MediaPk, 10)), Limits: lim,
+		Scope: &igstaskv1.Task_Post{Post: s}, Trace: parent.Trace,
+	})
+}
+
 // NewMedia creates a download task. Media tasks are not part of job
 // accounting.
 func NewMedia(jobID string, m *igv1.Media) *igstaskv1.Task {
