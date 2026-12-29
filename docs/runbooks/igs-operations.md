@@ -485,6 +485,14 @@ Instagram has answered an account's list of posts with an empty list although a 
   - The reels are asked for by the account's ID and the posts by its name, so `reels.empty.accounts` far below `profile.empty.accounts` means the ID doesn't match.
   - It prints field names, counts and error codes only: no names, texts, links, numbers or IDs. It reads the store and the raw bucket and writes nothing.
 
+## Posts published late
+
+The list of posts has no time of publication, only the post's ID, which holds when its upload began. A post begun before the newest known one and published after it stands above that one in the list and looks older. Until 29 December 2026 a scheduled visit took it for a known one and never read it, and new posts below it could be lost with it.
+
+- Now a visit goes through the whole page it has and starts what is neither stored nor started before, back to 7 days before the newest known post. The list's next page is still read only while nothing on the page is known.
+- A job counts them as `posts_late`. A few a day are normal: about 1 in 20 reels and 1 in 40 other posts have an ID more than an hour early, and only those overtaken by another post of the same account count.
+- `igs:started:<media id>` (6 days, in Valkey) notes every post the list starts, so one whose page shows nothing isn't tried again by every visit.
+
 ## Reels that only the reels tab shows
 
 An account can keep a reel out of its grid. Since 28 December 2026 igs reads such a reel like any other post: when the reels tab shows a reel that is neither stored nor started from the grid, the visit starts its page and comments, at most 20 a visit (`stage.MaxReelsStarted`; the owner's number).

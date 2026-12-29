@@ -760,25 +760,25 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	}
 	var children []*igstaskv1.Task
 	stop := ""
+	// The page is read to its end: a post published late stands above known
+	// ones though its time is older, and new ones can stand below it. The
+	// list goes on behind the page only while nothing on it is known.
+	late, known := d.latePosts(ctx, t.JobId, res.Items, watermark)
+	if known {
+		stop = "watermark"
+	}
 	for _, it := range res.Items {
-		taken := time.Time{}
-		if it.TakenAt != nil {
-			// Whole seconds, as the watermark: with the milliseconds of its
-			// pk the newest post is newer than its own watermark, and was
-			// read again on every scheduled visit.
-			taken = it.TakenAt.AsTime().Truncate(time.Second)
-		}
-		if it.Pinned {
-			// Pinned posts come first though older: they never end the
-			// walk, and a known one is not read again on a scheduled run.
-			if !watermark.IsZero() && !taken.After(watermark) {
+		taken := gridTime(it)
+		if !watermark.IsZero() && !taken.After(watermark) {
+			if !late[it.MediaPK] {
 				continue
 			}
-		} else {
-			if !watermark.IsZero() && !taken.After(watermark) {
-				stop = "watermark"
-				break
-			}
+			// It is new, so it stands first for that and not as a pinned one.
+			it.Pinned = false
+			c["posts_late"]++
+		}
+		// Pinned posts come first though older: they never end the walk.
+		if !it.Pinned {
 			if !maxAge.IsZero() && !taken.IsZero() && taken.Before(maxAge) {
 				stop = "age"
 				break
@@ -806,7 +806,7 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 			}
 		}
 	}
-	d.claimReels(ctx, t.JobId, children)
+	d.claimPosts(ctx, t.JobId, children)
 	if err := d.spawn(ctx, children...); err != nil {
 		o := retry(t, st.Cursor, "30s", err.Error(), c)
 		return &o
@@ -997,10 +997,10 @@ func (s *ProfileStage) reelsPage(ctx context.Context, t *igstaskv1.Task, id *ses
 // rest.
 const MaxReelsStarted = 20
 
-// reelRetry is how long a reel started stays so: one whose page can't be
-// read is started again by the next full pass (ig.schedule.reels_full_every,
-// 7 days) and not by every visit.
-const reelRetry = 6 * 24 * time.Hour
+// postRetry is how long a post started stays so: one whose page can't be
+// read is started again by the next full pass of the reels tab
+// (ig.schedule.reels_full_every, 7 days) and not by every visit.
+const postRetry = 6 * 24 * time.Hour
 
 // reelsStarted is how many of them this read has started, in all segments.
 func (s *ProfileStage) reelsStarted(sc *igstaskv1.ProfileScope, st *checkpoint.State) int {
@@ -1040,7 +1040,7 @@ func (s *ProfileStage) startReels(ctx context.Context, t *igstaskv1.Task, sc *ig
 		if r.Shortcode == "" || r.TakenAt == nil {
 			continue
 		}
-		ours, err := d.Jobs.Claim(ctx, "reels:"+t.JobId, reelRetry, r.MediaPK)
+		ours, err := d.Jobs.Claim(ctx, "reels:"+t.JobId, postRetry, r.MediaPK)
 		if err != nil {
 			return later("not claimed", err)
 		}

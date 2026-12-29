@@ -458,41 +458,112 @@ func (d *Deps) profileGone(ctx context.Context, userPK int64) bool {
 	return err == nil && gone
 }
 
+// stored are those of the posts that are among the stored ones.
+func (d *Deps) stored(ctx context.Context, posts []int64) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if len(posts) == 0 {
+		return out, nil
+	}
+	rows, err := d.DB.Query(ctx, `SELECT media_pk FROM post_index WHERE media_pk = ANY($1)`, posts)
+	if err != nil {
+		return nil, err
+	}
+	pks, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	for _, pk := range pks {
+		out[pk] = true
+	}
+	return out, err
+}
+
 // notStored are the reels that aren't among the stored posts.
 func (d *Deps) notStored(ctx context.Context, reels []parse.Reel) ([]parse.Reel, error) {
 	pks := make([]int64, len(reels))
 	for i, r := range reels {
 		pks[i] = r.MediaPK
 	}
-	rows, err := d.DB.Query(ctx, `SELECT media_pk FROM post_index WHERE media_pk = ANY($1)`, pks)
+	stored, err := d.stored(ctx, pks)
 	if err != nil {
 		return nil, err
 	}
-	stored, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return nil, err
-	}
-	var out []parse.Reel
-	for _, r := range reels {
-		if !slices.Contains(stored, r.MediaPK) {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return slices.DeleteFunc(slices.Clone(reels), func(r parse.Reel) bool { return stored[r.MediaPK] }), nil
 }
 
-// claimReels notes the reels a grid page starts, so that the reels tab,
-// which shows them too, doesn't start them again before they are stored.
-func (d *Deps) claimReels(ctx context.Context, job string, posts []*igstaskv1.Task) {
-	var reels []int64
-	for _, p := range posts {
-		if sc := p.GetPost(); sc.MediaType == igv1.MediaType_MEDIA_TYPE_VIDEO {
-			reels = append(reels, sc.MediaPk)
+// claimPosts notes the posts a grid page starts, so that neither the reels
+// tab, which shows its reels too, nor the next visit (latePosts) starts
+// them again before they are stored.
+func (d *Deps) claimPosts(ctx context.Context, job string, posts []*igstaskv1.Task) {
+	pks := make([]int64, len(posts))
+	for i, p := range posts {
+		pks[i] = p.GetPost().MediaPk
+	}
+	if _, err := d.Jobs.Claim(ctx, "grid:"+job, postRetry, pks...); err != nil {
+		slog.Warn("profile: posts of the grid not noted; they may be started again", "err", err)
+	}
+}
+
+// lateFor is how far behind the newest known post one is still looked for.
+// Its pk is at most a day early (29,000 posts, 29 December 2026); the week
+// also finds what earlier visits passed over.
+const lateFor = 7 * 24 * time.Hour
+
+// latePosts are the posts of a scheduled run's grid page that look known,
+// being no newer than the watermark, but aren't: those neither stored nor
+// started before. The list has no time of publication, only the pk's, which
+// is when the upload began: a post begun before the newest known one and
+// published after it stands above it in the list and looks older. known
+// reports whether the page holds one that is known, below which the list
+// has nothing new.
+func (d *Deps) latePosts(ctx context.Context, job string, items []parse.GridItem, watermark time.Time) (late map[int64]bool, known bool) {
+	if watermark.IsZero() {
+		return nil, false
+	}
+	var pks []int64
+	for _, it := range items {
+		taken := gridTime(it)
+		switch {
+		case taken.After(watermark):
+		case taken.Before(watermark.Add(-lateFor)):
+			known = known || !it.Pinned
+		default:
+			pks = append(pks, it.MediaPK)
 		}
 	}
-	if _, err := d.Jobs.Claim(ctx, "grid:"+job, reelRetry, reels...); err != nil {
-		slog.Warn("profile: reels of the grid not noted; the reels tab may start them again", "err", err)
+	if len(pks) == 0 {
+		return nil, known
 	}
+	if d.DB == nil {
+		return nil, true
+	}
+	stored, err := d.stored(ctx, pks)
+	if err != nil {
+		// The next visit looks again.
+		slog.Warn("profile: posts published late not looked up", "job", job, "err", err)
+		return nil, true
+	}
+	for _, it := range items {
+		known = known || stored[it.MediaPK] && !it.Pinned
+	}
+	pks = slices.DeleteFunc(pks, func(pk int64) bool { return stored[pk] })
+	ours, err := d.Jobs.Claim(ctx, "grid:"+job, postRetry, pks...)
+	if err != nil {
+		slog.Warn("profile: posts published late not claimed", "job", job, "err", err)
+		return nil, true
+	}
+	late = map[int64]bool{}
+	for i, pk := range pks {
+		late[pk] = ours[i]
+	}
+	return late, known
+}
+
+// gridTime is a grid item's time in whole seconds, as the watermark: with
+// the milliseconds of its pk the newest post is newer than its own
+// watermark, and was read again on every scheduled visit.
+func gridTime(it parse.GridItem) time.Time {
+	if it.TakenAt == nil {
+		return time.Time{}
+	}
+	return it.TakenAt.AsTime().Truncate(time.Second)
 }
 
 // keepRaw offers a page load's HTML to the raw responses, read by parser,
