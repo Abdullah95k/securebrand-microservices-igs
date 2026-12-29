@@ -273,14 +273,15 @@ groups:
             no active account and canary_pages is empty).
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#registry-stale-doc_id-rotated
       - alert: IgsIgSchemaDrift
-        # A post page counts once per post (its later tries are
-        # drift_retry). A few posts can be unreadable on their own, and at
-        # night few are read, so post takes 5 different posts in an hour.
+        # A post page counts once per post and an account's grid once per
+        # visit (their later tries are drift_retry). A few can be unreadable
+        # on their own, and at night few are read, so these two take 5
+        # different ones in an hour.
         expr: |
-          igs:ig_parse_drift_ratio:rate15m{query!="post"} > 0.05
+          igs:ig_parse_drift_ratio:rate15m{query!~"post|grid"} > 0.05
           or (
-            igs:ig_parse_drift_ratio:rate15m{query="post"} > 0.05
-            and on (query) sum by (query) (increase(igs_parse_total{query="post", outcome="drift"}[1h])) >= 5
+            igs:ig_parse_drift_ratio:rate15m{query=~"post|grid"} > 0.05
+            and on (query) sum by (query) (increase(igs_parse_total{query=~"post|grid", outcome="drift"}[1h])) >= 5
           )
         for: 15m
         labels: {severity: critical}

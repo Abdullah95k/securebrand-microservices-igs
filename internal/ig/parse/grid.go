@@ -34,6 +34,8 @@ type GridResult struct {
 	PageInfo walk.PageInfo
 	// UserID is the owner's id (17841…), for the next page's query.
 	UserID string
+	// NotFound: no account has the username the list was asked for by.
+	NotFound bool
 	// Broken: Instagram sent an error for the list itself beside it, so
 	// where it ends says nothing.
 	Broken bool
@@ -109,12 +111,33 @@ func Grid(parts []gjson.Result) (GridResult, walk.Report) {
 		}
 	}
 	if !found && len(res.Items) == 0 {
-		rep.AddMissing("timeline_connection")
+		if res.NotFound = noUser(parts); !res.NotFound {
+			rep.AddMissing("timeline_connection")
+		}
 	}
 	res.PageInfo = walk.FindPageInfo(parts, gridConnections)
 	res.Broken = listBroken(parts, gridConnections, len(res.Items) == 0)
 	markPinned(res.Items)
 	return res, rep
+}
+
+// noUser reports an answer about a username that says null in place of the
+// user, as Instagram answers for an account that is gone or renamed. (A
+// null node, the answer to an id, is no such statement: a wrong id gets it
+// too.)
+func noUser(parts []gjson.Result) bool {
+	null := false
+	for _, p := range parts {
+		for _, root := range userRoots {
+			switch v := p.Get(root); {
+			case v.IsObject():
+				return false
+			case v.Exists() && v.Type == gjson.Null:
+				null = true
+			}
+		}
+	}
+	return null
 }
 
 func gridItem(n gjson.Result, rep *walk.Report) (GridItem, bool) {

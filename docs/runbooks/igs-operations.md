@@ -103,7 +103,7 @@ The fleet therefore reads at most exits × `ig.exit_rps`: 2.5 requests a second 
 | a fresh visitor's page load sent to the login page | 30 min | `ig.page_wall_rest` |
 
 - While an exit rests, its identities send nothing more. A request already waiting on the exit's pacing is dropped unsent and counts as the exit's rate limit, so a limited IP sees one 429, not one per identity queued on it. `TestExitFailoverEqualsTruth` checks this.
-- After the rest, one identity probes the exit. If the probe is blocked again, the exit rests twice as long, up to `ig.proxy.breaker.max_cooldown` (30 min). Three good answers put it back in use.
+- After the rest, one identity probes the exit. If the probe is blocked again, the exit rests twice as long, up to `ig.proxy.breaker.max_cooldown` (2 h). Three good answers put it back in use.
 - Separately, the exit's bucket (its /24, or its host and port) opens its breaker at a 15% failure rate over a minute.
 - **Rests hold for every pod** (`ig.share_exit_rests`): a pod that rests an exit records it in Valkey, and every crawler and registry-sync pod reads the shared rests every `ig.exit_rest_sync` (2 s). So a limited IP sees one 429 for the whole fleet, not one per pod. A failed probe's longer rest is shared the same way. After a rest each pod may probe the exit once, but the exit's fleet-wide pacing spaces those probes 4 s apart, and the first failed one rests it again for all. `TestIdentitiesAndRestsOutliveAPod` checks a rest taken in one crawler holds in another.
 
@@ -385,7 +385,7 @@ What to check:
 4. Login walls on page loads mean exits are resting: watch `class="login_wall"` on the `page` queries. A wall at the same grid depth everywhere is coverage, not blocking (U1): jobs end `partial` (see [Partial jobs](#partial-jobs)).
 5. If Instagram answers with a code or page the rules do not know, responses show as `soft_error`. Add the marker under `ig.detect` (appended to the built-in rules) and roll the crawlers.
 6. **Most exits resting with a block rate of 0** is normal after a burst of rests. A resting exit sends nothing, so the block rate only covers the exits still in use.
-   - After a rest, one probe goes out. A blocked probe rests the exit again for twice as long, at most `ig.proxy.breaker.max_cooldown` (30 min; 2 h in production since 27 December 2026, because blocked exits were tried again every half hour).
+   - After a rest, one probe goes out. A blocked probe rests the exit again for twice as long, at most `ig.proxy.breaker.max_cooldown` (2 h; it was 30 min until 27 December 2026, when blocked exits were tried again every half hour).
    - A blocked probe on a page load can count twice, as `page_wall` and as `probe_failed`.
    - `igs_exit_rests_total` counts each rest by `reason` and `exit` (`isp#3`; a gateway's sessions share `res#s`). A failed probe counts as `reason="probe_failed"`. The logs show the same: `proxy: exit` with `from=probing to=resting`, and `to="in use"` when the exit is back.
    - To see how many exits page walls fell on in the last hour: `count(sum by (exit) (increase(igs_exit_rests_total{reason="page_wall"}[1h])) > 0)`. Every static exit's series starts at 0 when a crawler starts, so `increase()` counts the first rest after a restart too.
@@ -447,6 +447,8 @@ When page loads stop carrying the tokens and doc_ids the client needs (JavaScrip
 | `no_post` | has no post field at all, and no route igs knows | drift |
 | `other_post` | another post's detail | drift |
 | `incomplete`, `fields` | the post, without a required field | drift |
+
+**A list of posts (query `grid`)** counts as drift once a visit too, its later tries as `drift_retry`. An answer that says "no such account" isn't drift: once a second exit says the same, `igs_parse_total{outcome="gone"}` counts it and the account is marked unavailable. The job then ends `failed`, as when the daily profile read finds the account gone.
 
 A drifted post is tried 5 times, then goes to the DLQ. Its first page is kept with the failing responses, under `post_page/`; the log line `task failed after retries` names what the page held.
 

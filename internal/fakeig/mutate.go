@@ -206,6 +206,31 @@ func (w *World) SetEmptyLists(username string, n int, withError bool) error {
 	return nil
 }
 
+// SetGone makes the account answer as one that no longer exists, or be back.
+func (w *World) SetGone(username string, gone bool) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.byName[username]
+	if p == nil {
+		return errors.New("fakeig: no profile " + username)
+	}
+	p.gone.Store(gone)
+	return nil
+}
+
+// SetListReshaped makes the profile's grid answer the account without its
+// list, a shape igs can't read.
+func (w *World) SetListReshaped(username string, reshaped bool) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.byName[username]
+	if p == nil {
+		return errors.New("fakeig: no profile " + username)
+	}
+	p.reshaped.Store(reshaped)
+	return nil
+}
+
 // HideFromGrid takes the profile's newest n videos out of its grid; the
 // reels tab still shows them. It returns them, newest first.
 func (w *World) HideFromGrid(username string, n int) ([]*Post, error) {

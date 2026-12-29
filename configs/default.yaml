@@ -439,7 +439,7 @@ ig:
       min_events: 20
       open_rate: 0.15
       cooldown: 2m
-      max_cooldown: 30m
+      max_cooldown: 2h
       probe_successes: 3
   query_breaker:
     window: 5m

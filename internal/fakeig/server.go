@@ -537,6 +537,10 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 			write(w, data(map[string]any{"xig_user_by_username": nil}))
 			return
 		}
+		if p.reshaped.Load() {
+			write(w, data(map[string]any{"xig_user_by_username": map[string]any{"pk": str(p.PK), "id": p.ID}}))
+			return
+		}
 		if s.emptyList(w, p, 0, s.pageSize(vars, GridPageSize), []any{"xig_user_by_username", gridConnKey}, func(conn any) any {
 			return map[string]any{"xig_user_by_username": map[string]any{"pk": str(p.PK), "id": p.ID, gridConnKey: conn}}
 		}) {
