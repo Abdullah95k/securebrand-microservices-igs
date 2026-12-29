@@ -30,6 +30,13 @@ const (
 	TierAuto = "auto"
 )
 
+// LowTierAge is how far back a low-tier profile's runs read. The tier has no
+// backfill (D-027), but its first run finds nothing read before and is a
+// full one: without this bound it would read the whole year, on the
+// scheduled lane. A profile that reaches the threshold leaves the tier and
+// gets its backfill (discovery.Register).
+const LowTierAge = 7 * 24 * time.Hour
+
 // MaxInterval is the longest interval a profile may have.
 const MaxInterval = 30 * 24 * time.Hour
 
