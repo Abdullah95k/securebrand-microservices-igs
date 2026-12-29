@@ -447,6 +447,17 @@ func (d *Deps) saveReelsPass(ctx context.Context, userPK int64, full bool) error
 	return err
 }
 
+// profileGone reports whether the profile is already stored as unavailable,
+// so that a visit which finds the same publishes nothing new.
+func (d *Deps) profileGone(ctx context.Context, userPK int64) bool {
+	if d.DB == nil || userPK == 0 {
+		return false
+	}
+	var gone bool
+	err := d.DB.QueryRow(ctx, `SELECT status = 'unavailable' FROM profiles WHERE user_pk = $1`, userPK).Scan(&gone)
+	return err == nil && gone
+}
+
 // notStored are the reels that aren't among the stored posts.
 func (d *Deps) notStored(ctx context.Context, reels []parse.Reel) ([]parse.Reel, error) {
 	pks := make([]int64, len(reels))

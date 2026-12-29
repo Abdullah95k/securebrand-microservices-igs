@@ -68,6 +68,9 @@ type Profile struct {
 	emptyLists atomic.Int64
 	listError  atomic.Bool
 	emptyAbove atomic.Int64
+	// gone: SetGone; reshaped: SetListReshaped.
+	gone     atomic.Bool
+	reshaped atomic.Bool
 }
 
 // Reels is the profile's videos, newest first: its reels tab.
@@ -378,7 +381,12 @@ func (w *World) userPK(username string) int64 {
 }
 
 // Profile returns the profile with username, or nil.
-func (w *World) Profile(username string) *Profile { return w.byName[username] }
+func (w *World) Profile(username string) *Profile {
+	if p := w.byName[username]; p != nil && !p.gone.Load() {
+		return p
+	}
+	return nil
+}
 
 // Post returns the post with pk, or nil.
 func (w *World) Post(pk int64) *Post {

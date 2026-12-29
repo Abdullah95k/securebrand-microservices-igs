@@ -695,8 +695,33 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	res, rep := parse.Grid(resp.Parts)
 	d.GQL.Parsed(resp, rep.OK())
 	if !rep.OK() {
-		metrics.ParseTotal.WithLabelValues("grid", "1", "drift").Inc()
+		// Counted once a read, like an unreadable post page: at night one
+		// account's tries would pass for a change of every answer.
+		outcome := "drift_retry"
+		if st.Extra["grid_drift"] == "" {
+			outcome, st.Extra["grid_drift"] = "drift", "1"
+			_ = d.saveCkpt(ctx, t, *st, c)
+		}
+		metrics.ParseTotal.WithLabelValues("grid", "1", outcome).Inc()
 		o := classOutcome(t, detect.SchemaDrift, fmt.Sprint(rep.Missing), st.Cursor, c)
+		return &o
+	}
+	if res.NotFound {
+		// The account is gone or renamed since its profile was last read
+		// (once a day): one more exit has to say so.
+		metrics.ParseTotal.WithLabelValues("grid", "1", "gone").Inc()
+		if !confirm(st, "no_user", id.Endpoint.Exit()) {
+			_ = d.saveCkpt(ctx, t, *st, c)
+			o := retry(t, st.Cursor, "30s", "no such account, to be confirmed on another exit", c)
+			o.Elsewhere = true
+			return &o
+		}
+		if d.profileGone(ctx, sc.UserPk) {
+			c["profiles_unavailable"]++
+			o := done(c)
+			return &o
+		}
+		o := s.unavailable(ctx, t, sc, c, "no user for the list")
 		return &o
 	}
 	metrics.ParseTotal.WithLabelValues("grid", "1", "ok").Inc()
