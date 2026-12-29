@@ -34,6 +34,25 @@ func (w *World) AddPosts(username string, n int, spacing time.Duration) ([]*Post
 	return added, nil
 }
 
+// AddPhoto publishes a photo on the profile, an hour after its newest post,
+// whose upload began early before that: it stands first in the grid, and its
+// pk has the time the upload began.
+func (w *World) AddPhoto(username string, early time.Duration) (*Post, error) {
+	added, err := w.AddPosts(username, 1, time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	post := added[0]
+	delete(w.posts, post.PK)
+	post.PK = postPK(post.TakenAt.Add(-early), w.r.Int64N(1<<23))
+	post.Code = shortcode(post.PK)
+	post.MediaType, post.ProductType, post.DurationS, post.Plays, post.CarouselCount = 1, "feed", 0, 0, 0
+	w.posts[post.PK] = post
+	return post, nil
+}
+
 // AddComments adds n top-level comments to a post, newer than its newest.
 func (w *World) AddComments(pk int64, n int) error {
 	w.mu.Lock()
