@@ -97,6 +97,9 @@ type IG struct {
 	Privacy IGPrivacy `koanf:"privacy"`
 	// Discovery finds profiles to register (M11).
 	Discovery IGDiscovery `koanf:"discovery"`
+	// ListFirst stores the posts of the accounts that have the option
+	// list_first from their lists, and reads each one's page once later.
+	ListFirst IGListFirst `koanf:"list_first"`
 	// AccountRequests: the platform's account registry asks igs to add,
 	// change, pause, resume or collect an account now
 	// (registry.account_request.v1, REQ-019 item 4.3). Off until the
@@ -238,6 +241,28 @@ func (s IGSchedule) TierInterval(tier string) time.Duration {
 	return s.Interval
 }
 
+// IGListFirst is "list first" (the owner, 30 December 2026): an account with
+// the option list_first gets its posts stored from its lists, which show each
+// one's text, type and picture, and each post's page is read once, PageAfter
+// after it was written, for its likes, comments and exact time. Until then
+// the page is owed (table post_pages), and it is handed out again until it
+// was read. A hot account isn't read this way.
+type IGListFirst struct {
+	// Enabled off, the accounts' option is ignored: they are read like any
+	// other. Pages owed by then are read all the same.
+	Enabled bool `koanf:"enabled"`
+	// PageAfter is how long after a post was written its page is read.
+	PageAfter time.Duration `koanf:"page_after"`
+	// PagesPerHour is how many owed pages are handed out in an hour, hot
+	// accounts' first, then the newest posts'. MaxInFlight caps those handed
+	// out and not read yet.
+	PagesPerHour int `koanf:"pages_per_hour"`
+	MaxInFlight  int `koanf:"max_in_flight"`
+	// HoldRestingShare > 0: none is handed out while more than that share of
+	// a static proxy tier's exits rest (needs ig.share_exit_rests).
+	HoldRestingShare float64 `koanf:"hold_resting_share"`
+}
+
 // IGDiscovery is profile discovery (M11): the accounts the crawl meets in
 // the profiles it reads are vetted with one profile read each, scored for
 // Iraqi signals, and registered for the schedule at Threshold or above.
@@ -368,6 +393,9 @@ func (c *Config) validateIG() []error {
 	}
 	if g.Budget.RequestsPerDay < 0 || g.Budget.BytesPerDay < 0 || (g.Budget.Enabled && g.Budget.Interval <= 0) {
 		errs = append(errs, errors.New("ig.budget: requests_per_day and bytes_per_day must not be negative, and interval must be > 0"))
+	}
+	if l := g.ListFirst; l.PageAfter < 0 || l.PagesPerHour < 1 || l.MaxInFlight < 1 || l.HoldRestingShare < 0 || l.HoldRestingShare > 1 {
+		errs = append(errs, errors.New("ig.list_first: page_after must not be negative, pages_per_hour and max_in_flight must be > 0, hold_resting_share in [0, 1]"))
 	}
 	if d := g.Discovery; d.Enabled {
 		for _, src := range d.Sources {

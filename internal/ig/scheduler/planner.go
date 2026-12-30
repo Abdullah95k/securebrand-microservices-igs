@@ -191,17 +191,21 @@ func (p *Planner) batch(ctx context.Context, n int, stretch float64) (int, error
 		if age := int64(dispatch.LowTierAge.Seconds()); d.tier == dispatch.TierLow && (lim.MaxAgeSeconds == 0 || lim.MaxAgeSeconds > age) {
 			lim.MaxAgeSeconds = age
 		}
+		if d.tier == dispatch.TierHot {
+			lim.ListFirst = false // a client's account is read at once
+		}
 		var posts []dispatch.PostRoot
 		var refreshed []int64
+		// On list first each post's page is read once, by Pages, and not here.
 		hot := d.tier == dispatch.TierHot && g.HotComments.EveryCheckFor > 0
-		if d.userPK != nil && lim.IncludeComments && g.PostRefreshPerRun > 0 {
+		if d.userPK != nil && lim.IncludeComments && !lim.ListFirst && g.PostRefreshPerRun > 0 {
 			if posts, refreshed, err = p.dueRefreshes(ctx, *d.userPK, hot, d.interval); err != nil {
 				slog.Warn("planner: post refreshes", d.account(), "err", err)
 				posts, refreshed = nil, nil
 			}
 		}
 		var rechecked []recheck
-		if d.userPK != nil && g.PostRecheckAfter > 0 && g.PostRecheckPerRun > 0 {
+		if d.userPK != nil && !lim.ListFirst && g.PostRecheckAfter > 0 && g.PostRecheckPerRun > 0 {
 			rcs, err := p.dueRechecks(ctx, *d.userPK)
 			if err != nil {
 				slog.Warn("planner: post re-reads", d.account(), "err", err)

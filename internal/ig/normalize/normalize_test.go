@@ -613,3 +613,17 @@ func TestLinkCandidates(t *testing.T) {
 		t.Errorf("a second read the same day passed %d candidates", n)
 	}
 }
+
+// A post known from its account's list alone (ig.list_first) is partial: its
+// text, its time to the minute, no count (not 0) and its comments not read.
+func TestListOnlyPost(t *testing.T) {
+	outs := Map(&igv1.Post{Obs: obs(), MediaPk: 5, Shortcode: "C1", OwnerPk: 42, TakenAt: timestamppb.New(at.Add(30*time.Second + 250*time.Millisecond)),
+		Caption: "news #iraq", Hashtags: []string{"iraq"}, MediaType: igv1.MediaType_MEDIA_TYPE_PHOTO, ProductType: "feed", ListOnly: true})
+	conform(t, outs)
+	p, _ := one[*contentv1.Post](t, outs)
+	if len(outs) != 1 || !p.Envelope.Partial || p.Envelope.Id != "ig:post:5" || p.Counts != nil || p.Text.GetText() != "news #iraq" || len(p.Hashtags) != 1 ||
+		p.Status.Availability != contentv1.Availability_AVAILABILITY_VISIBLE || p.Coverage.CommentsState != contentv1.CommentsState_COMMENTS_STATE_NOT_READ ||
+		p.PublishedAt.Precision != contentv1.TimePrecision_TIME_PRECISION_MINUTE || !p.PublishedAt.At.AsTime().Equal(at.Add(30*time.Second).Truncate(time.Minute)) {
+		t.Fatalf("%d events, %v", len(outs), p)
+	}
+}

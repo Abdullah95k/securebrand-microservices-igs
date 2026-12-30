@@ -125,3 +125,12 @@ func SetEnabled(ctx context.Context, db *pgxpool.Pool, refs []string, enabled bo
 		WHERE profile_ref = ANY($1)`, refs, enabled)
 	return tag.RowsAffected(), err
 }
+
+// SetListFirst puts the profiles refs name on "list first" (ig.list_first),
+// or takes them off it, and returns how many it changed. Their other options
+// stay. A post whose page is owed is read either way.
+func SetListFirst(ctx context.Context, db *pgxpool.Pool, refs []string, on bool) (int64, error) {
+	tag, err := db.Exec(ctx, `UPDATE profile_schedule SET options = CASE WHEN $2 THEN options || '{"list_first": true}' ELSE options - 'list_first' END
+		WHERE profile_ref = ANY($1) AND options @> '{"list_first": true}' <> $2`, refs, on)
+	return tag.RowsAffected(), err
+}

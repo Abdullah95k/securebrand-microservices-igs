@@ -34,6 +34,9 @@ const (
 	KindOnDemand  = "on_demand"
 	KindScheduled = "scheduled"
 	KindBackfill  = "backfill"
+	// KindRefresh reads pages owed for posts stored from a list
+	// (ig.list_first), without a visit to their account.
+	KindRefresh = "refresh"
 	// KindDiscovery vets a discovery candidate (M11): a profile read that
 	// publishes nothing.
 	KindDiscovery = "discovery"
@@ -66,6 +69,8 @@ type Request struct {
 	// Posts are post tasks started with the job (the scheduled comment
 	// refreshes of recent posts).
 	Posts []PostRoot
+	// PostsOnly makes the job its Posts alone: no profile task.
+	PostsOnly bool
 	// MaxRunningInLane caps running jobs in the lane (0: none);
 	// MaxRunningPerClient caps the client's (0: none).
 	MaxRunningInLane    int
@@ -174,7 +179,7 @@ func (d *Dispatcher) Create(ctx context.Context, r Request) (*Job, bool, error) 
 	found := false
 	if r.Explore != nil {
 		r.ProfileRef, r.Mode = "x:"+r.Explore.Kind+":"+r.Explore.Key, "full"
-	} else if k, found = d.Resolve(ctx, r.ProfileRef); k.username == "" {
+	} else if k, found = d.Resolve(ctx, r.ProfileRef); k.username == "" && !r.PostsOnly {
 		return nil, false, ErrUnknownProfile
 	}
 	mode := r.Mode
@@ -191,6 +196,9 @@ func (d *Dispatcher) Create(ctx context.Context, r Request) (*Job, bool, error) 
 	id, err := uuid.NewV7()
 	if err != nil {
 		return nil, false, err
+	}
+	if r.Kind == KindOnDemand && r.Limits != nil {
+		r.Limits.ListFirst = false // someone waits for it: read in full
 	}
 	params := map[string]any{}
 	for key, v := range r.Params {
@@ -262,6 +270,9 @@ func (d *Dispatcher) Create(ctx context.Context, r Request) (*Job, bool, error) 
 	}
 	root := task.NewProfile(id.String(), r.Lane, cm, r.ProfileRef, k.userPK, r.Limits, sc)
 	roots := []*igstaskv1.Task{root}
+	if r.PostsOnly {
+		roots = nil
+	}
 	for _, p := range r.Posts {
 		pm := p.Mode
 		if pm == commonv1.CrawlMode_CRAWL_MODE_UNSPECIFIED {

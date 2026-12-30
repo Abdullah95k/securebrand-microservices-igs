@@ -285,16 +285,7 @@ func post(m gjson.Result, base string, rep *walk.Report) (*igv1.Post, []*igv1.Me
 		n := v.Int()
 		p.PlayCount = &n
 	}
-	seen := map[string]bool{}
-	for _, h := range hashtagRe.FindAllStringSubmatch(p.Caption, -1) {
-		if t := strings.ToLower(h[1]); !seen[t] {
-			seen[t] = true
-			p.Hashtags = append(p.Hashtags, t)
-		}
-	}
-	for _, mm := range mentionRe.FindAllStringSubmatch(p.Caption, -1) {
-		p.Mentions = append(p.Mentions, strings.ToLower(strings.TrimRight(mm[1], ".")))
-	}
+	p.Hashtags, p.Mentions = CaptionTags(p.Caption)
 	if l := m.Get("location"); l.IsObject() {
 		loc := &igv1.Location{Pk: walk.Int64(l.Get("pk")), Name: l.Get("name").String()}
 		if v := l.Get("lat"); v.Type == gjson.Number {
@@ -424,4 +415,20 @@ func pkTime(pk string) *timestamppb.Timestamp {
 		return timestamppb.New(t)
 	}
 	return nil
+}
+
+// CaptionTags are the hashtags and the accounts mentioned in a caption, in
+// lower case.
+func CaptionTags(caption string) (hashtags, mentions []string) {
+	seen := map[string]bool{}
+	for _, h := range hashtagRe.FindAllStringSubmatch(caption, -1) {
+		if t := strings.ToLower(h[1]); !seen[t] {
+			seen[t] = true
+			hashtags = append(hashtags, t)
+		}
+	}
+	for _, m := range mentionRe.FindAllStringSubmatch(caption, -1) {
+		mentions = append(mentions, strings.ToLower(strings.TrimRight(m[1], ".")))
+	}
+	return hashtags, mentions
 }

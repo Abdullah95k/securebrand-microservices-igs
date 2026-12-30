@@ -17,7 +17,6 @@ func TestRestingTier(t *testing.T) {
 		{Name: "isp", Kind: "static_list", Endpoints: []string{"a", "b", "c", "d"}},
 		{Name: "res", Kind: "gateway", Gateway: "http://gw"},
 	}
-	v := &Vetter{Cfg: cfg}
 	now := time.Now()
 	later, ended := now.Add(time.Minute), now.Add(-time.Minute)
 	for _, tc := range []struct {
@@ -32,12 +31,12 @@ func TestRestingTier(t *testing.T) {
 		{"not its exits", map[string]time.Time{"isp#1": later, "isp#2": later, "isp#5": later, "isp#h1a2b3c4d": later}, ""},
 		{"gateway sessions", map[string]time.Time{"res#s1": later, "res#s2": later, "res#s3": later}, ""},
 	} {
-		if got := v.restingTier(tc.rests, now); got != tc.want {
+		if got := RestingTier(cfg, cfg.IG.Discovery.HoldRestingShare, tc.rests, now); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	cfg.IG.Discovery.HoldRestingShare = 0.25
-	if got := v.restingTier(map[string]time.Time{"isp#1": later, "isp#2": later}, now); got != "isp" {
+	if got := RestingTier(cfg, cfg.IG.Discovery.HoldRestingShare, map[string]time.Time{"isp#1": later, "isp#2": later}, now); got != "isp" {
 		t.Errorf("share 0.25, two of four resting: %q, want isp", got)
 	}
 }

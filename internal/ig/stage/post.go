@@ -13,6 +13,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/checkpoint"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/crawl/jobs"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/emit"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/owed"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/task"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
@@ -42,6 +43,7 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 		return Outcome{Result: Fail, Reason: "post task without media pk and shortcode"}
 	}
 	if d.Suppression.PageSuppressed(sc.OwnerPk) {
+		d.pageEnded(ctx, sc.MediaPk, owed.Erased)
 		return done(map[string]int64{"posts_suppressed": 1})
 	}
 	if sc.Permalink == "" {
@@ -154,6 +156,7 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 						d.looked(ctx, sc, missingShown)
 						return done(c)
 					}
+					d.pageWalled(ctx, sc.MediaPk)
 					_, _ = d.Jobs.SetPost(ctx, t.JobId, sc.MediaPk, createdUnix, sc.ReportedCommentCount, jobs.PostGated)
 					return s.walled(ctx, t, sc, c)
 				}
@@ -219,7 +222,11 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 		return nil
 	}
 
-	if !t.Limits.GetIncludeComments() || (first && sc.ReportedCommentCount == 0 && len(embedded.Comments) == 0) {
+	none := first && sc.ReportedCommentCount == 0 && len(embedded.Comments) == 0
+	if none {
+		d.commentsRead(ctx, sc.MediaPk)
+	}
+	if !t.Limits.GetIncludeComments() || none {
 		_, _ = d.Jobs.SetPost(ctx, t.JobId, sc.MediaPk, createdUnix, sc.ReportedCommentCount, jobs.PostSkipped)
 		return done(c)
 	}
@@ -420,6 +427,11 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 			// Only the comments since the last read: as complete as that was.
 			state = jobs.PostUpdated
 		}
+		if truncated {
+			d.pageWalled(ctx, sc.MediaPk)
+		} else {
+			d.commentsRead(ctx, sc.MediaPk)
+		}
 		_ = d.Jobs.UpdatePostState(ctx, t.JobId, sc.MediaPk, state)
 		return done(c)
 	}
@@ -560,6 +572,7 @@ func (s *PostStage) unavailable(ctx context.Context, t *igstaskv1.Task, sc *igst
 			return retry(t, "", "30s", err.Error(), c)
 		}
 	}
+	d.pageEnded(ctx, sc.MediaPk, reason)
 	_, _ = d.Jobs.SetPost(ctx, t.JobId, sc.MediaPk, sc.TakenAt.Seconds, 0, jobs.PostComplete)
 	return done(c)
 }

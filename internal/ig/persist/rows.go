@@ -11,6 +11,7 @@ import (
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
 	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/owed"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 )
 
@@ -142,12 +143,16 @@ func postRow(p *igv1.Post) []any {
 	if p.Height > 0 {
 		h = &p.Height
 	}
+	reason := p.StatusReason
+	if p.ListOnly {
+		reason = owed.ListOnly
+	}
 	return []any{p.TakenAt.AsTime(), p.MediaPk, p.OwnerPk, p.Shortcode, int16(p.MediaType), nilIfEmpty(p.ProductType),
 		nilIfEmpty(p.Caption), p.CaptionEdited, p.Hashtags, p.Mentions, nilIfEmpty(p.AccessibilityCaption),
 		protoJSON(p.Location), protoJSONList(p.Usertags), protoJSONList(p.Coauthors), protoJSON(p.Music), p.Topics,
 		nilIfEmpty(p.AiLabel), p.LikeCount, p.CountsHidden, p.CommentCount, p.CommentingDisabled, p.PlayCount, p.IsPinned,
 		children, dur, w, h, p.HasAudio, p.MediaIds, discoveredVia(p.DiscoveredVia), nilIfEmpty(p.Permalink), hashOf(p.Obs),
-		postStatus(p.Status), seen, seen, parse.PostKind(p), nilIfEmpty(p.StatusReason)}
+		postStatus(p.Status), seen, seen, parse.PostKind(p), nilIfEmpty(reason)}
 }
 
 func postStatus(s igv1.PostStatus) string {

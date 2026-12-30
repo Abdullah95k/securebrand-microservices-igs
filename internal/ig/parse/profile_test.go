@@ -37,3 +37,21 @@ func TestProfilePicMediaID(t *testing.T) {
 		t.Fatal("picAsset of a URL with no file")
 	}
 }
+
+// A follower count shown shortened is unknown, not 0 and not a guess.
+func TestProfileShortenedCount(t *testing.T) {
+	for _, tc := range []struct {
+		count string
+		want  *int64
+	}{{`"1.4M"`, nil}, {`1400000`, ptr(1400000)}, {`0`, ptr(0)}} {
+		res, _ := Profile(graphql.SplitParts([]byte(`{"data":{"user":{"pk":"1","username":"a","follower_count":` + tc.count + `}}}`)))
+		if res.Profile == nil {
+			t.Fatalf("%s: no profile", tc.count)
+		}
+		if got := res.Profile.FollowerCount; (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Errorf("%s: %v followers, want %v", tc.count, res.Profile.FollowerCount, tc.want)
+		}
+	}
+}
+
+func ptr(n int64) *int64 { return &n }

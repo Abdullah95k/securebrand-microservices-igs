@@ -114,8 +114,9 @@ func (e *Emitter) Post(ctx context.Context, b *kafka.Batch, src Source, p *igv1.
 		return err
 	}
 	// An unavailable post (gone, or its page walled) was read without its
-	// counts: it gets no sample, never an empty one (REQ-008 fix 15).
-	if p.Status == igv1.PostStatus_POST_STATUS_UNAVAILABLE {
+	// counts, and so was one known from a list only: it gets no sample,
+	// never an empty one (REQ-008 fix 15).
+	if p.Status == igv1.PostStatus_POST_STATUS_UNAVAILABLE || p.ListOnly {
 		return nil
 	}
 	return e.Metrics(ctx, b, src, &igv1.PostMetrics{MediaPk: p.MediaPk, OwnerPk: p.OwnerPk, TakenAt: p.TakenAt,

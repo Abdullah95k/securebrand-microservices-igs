@@ -147,6 +147,11 @@ message Post {
   // An erased owner's replacement id (D-098); owner_pk is then igs's
   // stand-in for it and the owner_* fields are empty.
   string owner_erased_id = 39;
+  // The post was stored from its account's list alone (ig.list_first): its
+  // page wasn't read yet, taken_at comes from its pk (at most a day early),
+  // and what a list doesn't show (counts, tags, place, sound, video) is
+  // unset: unknown, never zero.
+  bool list_only = 40;
 }
 
 // PostMetrics is published on ig.post_metrics.v1 when a post's counts

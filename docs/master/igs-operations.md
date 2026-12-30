@@ -147,6 +147,7 @@ Postgres stores a reel's metrics only when they change, and since REQ-019 so doe
 | `media`, `media_acks` | Media metadata and file lifecycle; acknowledgements | No | About 5,000 rows |
 | `highlights` | The highlights list | No | Small |
 | `jobs`, `crawl_cursors`, `post_refresh`, `profile_schedule`, `profile_registrations` | Working state | No | About 8,000 jobs a day (kept forever since REQ-008 fix 10) |
+| `post_pages` | List first: posts stored from their account's list whose own page is still to be read, and those that were | No | One row for each new post of an account on list first (kept) |
 | `queries`, `client_params`, `registry_sync_runs` | GraphQL registry | No | Small |
 | `discovery_candidates`, `discovery_vets`, `discovery_sources`, `discovery_keywords` | Discovery | No | Depends on discovery being on |
 | `api_clients`, `erasure_requests`, `suppression`, `raw_sweeps` | API keys, privacy | No | Small |
@@ -243,6 +244,7 @@ Important settings and their defaults (`ig:` section):
 | `schedule.tiers` | hot 10m, warm 1h, long_tail 3h; `min_interval` 5m; auto warm at 2 or more posts a day over 14 days |
 | `schedule.profile_refresh` | 24h |
 | `schedule.post_refresh_window` | 168h, with `post_refresh_per_run` 30 |
+| `list_first` | off; `page_after` 24h, `pages_per_hour` 1000, `max_in_flight` 300, `hold_resting_share` 0.5; it needs each account's option `list_first` too |
 | `limits.max_age_days` | 365 |
 | `limits.include_comments` | true |
 | `limits.include_reels` | true |
@@ -322,9 +324,9 @@ The users follow the platform's naming (`<service><role>`), since DigitalOcean a
 | User | May do on schema `ig` (r select, i insert, u update, d delete) |
 |---|---|
 | `igsapi` | `api_clients` ri, `comment_authors` r, `comments` r, `crawl_cursors` r, `discovery_candidates` riu, `discovery_keywords` riud, `erasure_requests` ri, `highlights` r, `jobs` riu, `media` r, `post_index` r, `post_metrics` r, `posts` r, `profile_registrations` rid, `profile_schedule` riud, `profile_snapshots` r, `profiles` r, `registry_sync_runs` r |
-| `igscrawler` | `client_params` r, `comments` r, `crawl_cursors` riu, `discovery_candidates` riu, `discovery_keywords` r, `discovery_sources` riu, `post_index` r, `post_refresh` r, `posts` r, `profiles` r, `queries` r, `suppression` r |
+| `igscrawler` | `client_params` r, `comments` r, `crawl_cursors` riu, `discovery_candidates` riu, `discovery_keywords` r, `discovery_sources` riu, `post_index` r, `post_pages` riu, `post_refresh` r, `posts` r, `profiles` r, `queries` r, `suppression` r |
 | `igsmedia` | `media` riu, `media_acks` riu, `suppression` r |
-| `igspersister` | `comment_authors` riu, `comment_edits` ri, `comment_metrics` ri, `comments` riu, `highlights` riu, `media` riu, `post_edits` ri, `post_index` ri, `post_metrics` ri, `post_owners` ri, `posts` riu, `profile_snapshots` ri, `profiles` riu, `suppression` r |
+| `igspersister` | `comment_authors` riu, `comment_edits` ri, `comment_metrics` ri, `comments` riu, `highlights` riu, `media` riu, `post_edits` ri, `post_index` ri, `post_metrics` ri, `post_owners` ri, `post_pages` ru, `posts` riu, `profile_snapshots` ri, `profiles` riu, `suppression` r |
 | `igsregistrysync` | `client_params` r, `leases` riud, `posts` r, `profiles` r, `queries` riu, `registry_sync_runs` ri |
 
 Where the list comes from:

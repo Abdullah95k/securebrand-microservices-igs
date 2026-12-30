@@ -451,6 +451,7 @@ components:
         include_highlights: {type: boolean}
         include_media: {type: boolean, description: Download media files (off by default)}
         video_policy: {type: string, enum: [none, thumbnail, sd, hd]}
+        list_first: {type: boolean, description: "For a registered profile while ig.list_first is enabled: its posts are stored from its lists, and each one's page is read once later. Ignored for hot profiles and for jobs asked for."}
     CreateJob:
       allOf:
         - type: object
@@ -484,7 +485,7 @@ components:
       type: object
       properties:
         job_id: {type: string, format: uuid}
-        kind: {type: string, enum: [on_demand, scheduled, backfill]}
+        kind: {type: string, enum: [on_demand, scheduled, backfill, discovery, refresh]}
         lane: {type: string, enum: [p0, p1, p2]}
         mode: {type: string, enum: [full, incremental]}
         profile_ref: {type: string}

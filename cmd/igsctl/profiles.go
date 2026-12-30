@@ -60,11 +60,18 @@ func profilesImport(ctx context.Context, cfg *config.Config, args []string) erro
 	paused := fs.Bool("paused", false, "register without scheduling runs (resume with igsctl profiles resume)")
 	noBackfill := fs.Bool("no-backfill", false, "do not start backfills")
 	maxAge := fs.Int("max-age-days", 0, "how far back to read each profile, on this backfill and on later full reads (0: ig.limits.max_age_days)")
+	listFirst := fs.Bool("list-first", false, "store their posts from their lists and read each one's page once later (ig.list_first); ignored for hot profiles")
 	counts := fs.Bool("counts", false, "print numbers only, never a profile's name: a refused entry is given by its place in the list")
 	_ = fs.Parse(args)
 	var opts dispatch.CrawlOptions
 	if *maxAge != 0 {
 		opts.MaxAgeDays = maxAge
+	}
+	if *listFirst {
+		if !cfg.IG.ListFirst.Enabled {
+			return errors.New("--list-first: ig.list_first.enabled is off, so every page would be read at once")
+		}
+		opts.ListFirst = listFirst
 	}
 	if _, err := dispatch.Limits(cfg, opts); err != nil {
 		return fmt.Errorf("--max-age-days %d: %w (%d)", *maxAge, err, cfg.IG.Limits.MaxAgeCapDays)

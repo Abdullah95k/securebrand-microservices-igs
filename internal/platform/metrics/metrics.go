@@ -205,6 +205,15 @@ var (
 	DiscoveryQueue         = gaugeVec("discovery_candidates", "Discovery candidates by status (new counts those at ig.discovery.min_priority or above).", "status")
 	DiscoveryHeld          = gaugeVec("discovery_held", "1 while discovery starts no vets, by reason (schedule_behind, exits_resting, rests_unknown).", "reason")
 
+	// List first (ig.list_first): the pages owed for posts stored from a
+	// list. waiting: for their time or turn; walled: behind the login wall
+	// at the last try, tried again at growing intervals.
+	PostPages       = gaugeVec("post_pages_pending", "Posts stored from a list whose own page or comments aren't read yet, by state (waiting, walled).", "state")
+	PostPagesOldest = gauge("post_pages_oldest_seconds", "How long the oldest waiting page has been owed (walled ones left out); 0 when none waits.")
+	PostPagesDone   = gauge("post_pages_completed_last_hour", "Owed pages read, with their comments, in the last hour.")
+	PostPagesHanded = counter("post_pages_handed_out_total", "Owed pages handed out to the crawlers, second tries included.")
+	PostPagesHeld   = gaugeVec("post_pages_held", "1 while no owed page is handed out, by reason (exits_resting, rests_unknown).", "reason")
+
 	// Registry sync (igs-registry-sync).
 	RegistrySyncRuns        = counterVec("registry_sync_runs_total", "Registry sync runs by status (ok, degraded, error).", "status")
 	RegistrySyncLastSuccess = gauge("registry_sync_last_success_timestamp_seconds", "When the last registry sync run that gave every query a verdict completed.")

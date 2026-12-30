@@ -44,6 +44,20 @@ func Int64(r gjson.Result) int64 {
 	return 0
 }
 
+// Exact parses a JSON number, or a string that is one ("1,234" too). A
+// number shown shortened ("1.4M"), or a text, isn't one: ok is false, and
+// the count is unknown, never 0.
+func Exact(r gjson.Result) (n int64, ok bool) {
+	switch r.Type {
+	case gjson.Number:
+		return r.Int(), true
+	case gjson.String:
+		v, err := strconv.ParseInt(strings.ReplaceAll(strings.TrimSpace(r.Str), ",", ""), 10, 64)
+		return v, err == nil
+	}
+	return 0, false
+}
+
 // Unix converts a unix-seconds field to a timestamp.
 func Unix(r gjson.Result) *timestamppb.Timestamp {
 	s := Int64(r)

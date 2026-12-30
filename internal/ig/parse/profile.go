@@ -96,8 +96,7 @@ func Profile(parts []gjson.Result) (ProfileResult, walk.Report) {
 		p.Status = igv1.ProfileStatus_PROFILE_STATUS_PRIVATE
 	}
 	count := func(dst **int64, paths ...string) {
-		if v := walk.First(u, paths...); v.Exists() && (v.Type == gjson.Number || v.Type == gjson.String) {
-			n := walk.Int64(v)
+		if n, ok := walk.Exact(walk.First(u, paths...)); ok {
 			*dst = &n
 			return
 		}

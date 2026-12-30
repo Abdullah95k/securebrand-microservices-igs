@@ -765,6 +765,7 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 		maxAge = now.Add(-time.Duration(a) * time.Second)
 	}
 	var children []*igstaskv1.Task
+	shown := map[int64]parse.GridItem{}
 	stop := ""
 	// The page is read to its end: a post published late stands above known
 	// ones though its time is older, and new ones can stand below it. The
@@ -807,6 +808,7 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 			MediaPk: it.MediaPK, Shortcode: it.Shortcode, OwnerPk: owner, TakenAt: it.TakenAt, Pinned: it.Pinned,
 			Permalink: permalink(d.base(), it.Shortcode, it.ProductType), MediaType: it.MediaType, ProductType: it.ProductType,
 		}))
+		shown[it.MediaPK] = it
 		st.PostsSeen++
 		if !taken.IsZero() {
 			if o := st.Extra["oldest"]; o == "" || taken.Unix() < atoi64(o) {
@@ -818,7 +820,7 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 		stop = "age"
 	}
 	d.claimPosts(ctx, t.JobId, children)
-	if err := d.spawn(ctx, children...); err != nil {
+	if err := s.startPosts(ctx, t, children, shown, late, c); err != nil {
 		o := retry(t, st.Cursor, "30s", err.Error(), c)
 		return &o
 	}
@@ -1082,7 +1084,7 @@ func (s *ProfileStage) startReels(ctx context.Context, t *igstaskv1.Task, sc *ig
 			DiscoveredVia: igv1.DiscoveredVia_DISCOVERED_VIA_REELS,
 		}))
 	}
-	if err := d.spawn(ctx, children...); err != nil {
+	if err := s.startPosts(ctx, t, children, nil, nil, c); err != nil {
 		o := retry(t, st.Cursor, "30s", err.Error(), c)
 		return &o
 	}

@@ -483,6 +483,19 @@ ig:
     # an empty highlights hash, so switching back on reads them next visit.
     include_highlights: true
     video_policy: sd
+  # List first (owner, 30 Dec 2026): an account with the option list_first
+  # gets its posts stored from its lists (text, type, time by the post's ID),
+  # and each post's page is read once, page_after after it was written, for
+  # its likes, comments and exact time. Owed pages stand in post_pages and are
+  # handed out again until they are read, whatever becomes of the queue; hot
+  # accounts' first, then the newest. Hot accounts are never read this way.
+  # Off: the option is ignored; pages owed by then are still read.
+  list_first:
+    enabled: false
+    page_after: 24h
+    pages_per_hour: 1000         # page loads they may take; 70 exits have room for about 1,800 an hour in all
+    max_in_flight: 300           # handed out and not read yet
+    hold_resting_share: 0.5      # none handed out while more of the exits rest (0: always)
   schedule:
     interval: 3h                 # D2: newest posts every 3 hours
     profile_refresh: 24h         # the profile itself daily

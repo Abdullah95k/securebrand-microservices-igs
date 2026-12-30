@@ -104,6 +104,10 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			slog.Error("igs raw sweep: no raw bucket: erasures stay applied, without an answer", "err", err)
 		}
 	}
+	pages := &scheduler.Pages{DB: db, Dispatch: disp, Cfg: cfg}
+	if cfg.IG.ShareExitRests {
+		pages.Rests = ratelimit.NewExitRests(rdb, cfg.Kafka.TopicPrefix)
+	}
 	loops := []run.Func{
 		func(ctx context.Context) error { return scheduler.Every(ctx, "maintenance", time.Hour, maint.Tick) },
 		func(ctx context.Context) error {
@@ -113,6 +117,10 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			return scheduler.Every(ctx, "finalizer", cfg.Scheduler.FinalizerInterval, fin.Tick)
 		},
 		func(ctx context.Context) error { return scheduler.Every(ctx, "reaper", time.Minute, reaper.Tick) },
+		// Also with ig.list_first off: what is owed stays owed.
+		func(ctx context.Context) error {
+			return scheduler.Every(ctx, "pages", scheduler.PagesEvery, pages.Tick)
+		},
 		func(ctx context.Context) error { return scheduler.Every(ctx, "tiers", 5*time.Minute, tierer.Tick) },
 		func(ctx context.Context) error { return scheduler.Every(ctx, "consumer-lag", 30*time.Second, lag.Tick) },
 		func(ctx context.Context) error { return scheduler.Every(ctx, "erasure", 10*time.Second, eraser.Tick) },
