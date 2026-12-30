@@ -144,6 +144,8 @@ var grants = map[string]map[string][]string{
 		"discovery_pages":      {"SELECT", "UPDATE"},
 		"discovery_sources":    {"SELECT", "INSERT", "UPDATE"},
 		"post_index":           {"SELECT"},
+		// The pages owed for posts stored from a list (ig.list_first).
+		"post_pages": {"SELECT", "INSERT", "UPDATE"},
 		// A post's comment count when its comments were last read.
 		"post_refresh": {"SELECT"},
 		"posts":        {"SELECT"},
@@ -168,6 +170,7 @@ var grants = map[string]map[string][]string{
 		"post_index":        {"SELECT", "INSERT", "UPDATE"},
 		"post_metrics":      {"SELECT", "INSERT"},
 		"post_owners":       {"SELECT", "INSERT"},
+		"post_pages":        {"SELECT", "UPDATE"},
 		"posts":             {"SELECT", "INSERT", "UPDATE"},
 		"profile_snapshots": {"SELECT", "INSERT"},
 		"profiles":          {"SELECT", "INSERT", "UPDATE"},

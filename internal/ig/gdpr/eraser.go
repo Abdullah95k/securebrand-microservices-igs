@@ -443,6 +443,12 @@ func (e *Eraser) erase(ctx context.Context, tx pgx.Tx, x *Erasure, stats map[str
 		{"comment_edits", `UPDATE comment_edits SET owner_pk = $2 WHERE owner_pk = $1`},
 		{"highlights", `UPDATE highlights SET user_pk = $2 WHERE user_pk = $1`},
 		{"post_refresh", `UPDATE post_refresh SET user_pk = $2 WHERE user_pk = $1`},
+		// Their posts' pages won't be read.
+		{"post_pages", `UPDATE post_pages SET user_pk = CASE WHEN user_pk = $1 THEN $2 ELSE user_pk END,
+			owner_pk = CASE WHEN owner_pk = $1 THEN $2 ELSE owner_pk END,
+			settled_at = CASE WHEN owner_pk = $1 THEN coalesce(settled_at, now()) ELSE settled_at END,
+			outcome = CASE WHEN owner_pk = $1 AND settled_at IS NULL THEN 'erased' ELSE outcome END
+			WHERE user_pk = $1 OR owner_pk = $1`},
 		{"media_owned", `UPDATE media SET user_pk = $2 WHERE user_pk = $1 AND owner_type <> 'profile'`},
 	} {
 		if err := exec(q.name, q.sql, pk, stand); err != nil {

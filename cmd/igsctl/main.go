@@ -14,6 +14,8 @@
 //	igsctl raw shapes [--query post_page] [--since 24h]   the structure of responses igs could not read; prints no content
 //	igsctl raw lists [--since 72h] [--compare 40]         the structure of the answers about accounts whose list of posts is empty, beside accounts with posts; prints no content
 //	igsctl repair times [--apply]         comments stored under another time than their post's: counts them; --apply moves and joins them
+//	igsctl pages count                     list first: how many posts wait for their page, were read, are gone (numbers only; reads only)
+//	igsctl pages owe --since 72h [--apply] posts of list-first accounts stored without their comments: counts them; --apply has their pages read again
 //	igsctl health                          what to check first: schedule, jobs, last data, exits, lag (exit 1 when BAD)
 package main
 
@@ -43,9 +45,11 @@ commands:
   discovery import --file accounts.txt [--origin google|facebook|youtube|manual]
   discovery keywords seed | import --file F.yaml|F.csv | list [--language L] [--group G] | enable ID | disable ID
   profiles import --file accounts.txt [--client NAME] [--tier hot|warm|long_tail|auto | --interval 30m] [--paused] [--no-backfill]
-                  [--max-age-days N] [--counts]
+                  [--max-age-days N] [--counts] [--list-first]
   profiles tier --file accounts.txt (--tier hot|warm|long_tail|auto | --interval 30m)
   profiles pause --file accounts.txt | profiles resume --file accounts.txt
+  profiles list-first --file accounts.txt [--off]
+  pages count | pages owe --since 72h [--apply]
   raw shapes [--query post_page] [--since 24h] [--max 200] [--compare 40]
   raw lists [--since 72h] [--compare 40]
   repair times [--apply] [--posts] [--batch 50] [--pause 200ms]
@@ -98,6 +102,12 @@ func main() {
 		err = discoveryKeywords(ctx, cfg, rest)
 	case "profiles import":
 		err = profilesImport(ctx, cfg, rest)
+	case "profiles list-first":
+		err = profilesListFirst(ctx, cfg, rest)
+	case "pages count":
+		err = pagesCount(ctx, cfg, rest)
+	case "pages owe":
+		err = pagesOwe(ctx, cfg, rest)
 	case "raw shapes":
 		err = rawShapes(ctx, cfg, rest)
 	case "raw lists":

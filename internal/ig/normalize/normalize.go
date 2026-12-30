@@ -557,6 +557,29 @@ func post(p *igv1.Post) []Out {
 	for _, m := range p.Mentions {
 		c.Mentions = append(c.Mentions, accountRef(0, m))
 	}
+	if p.ListOnly {
+		// Known from its account's list alone (ig.list_first): its text, its
+		// time from its pk (precision minute, D-013), its counts unset
+		// (unknown, never 0) and its comments not read. It is a full event,
+		// as consumers take no text from a partial one. The page's event
+		// follows, and none like this after it. Where the list doesn't show
+		// the text it is partial: an unset text would say that there is none.
+		env.Partial = p.TextUnknown
+		if p.TakenAt != nil {
+			c.PublishedAt = &contentv1.Time{At: timestamppb.New(p.TakenAt.AsTime().Truncate(time.Minute)),
+				Precision: contentv1.TimePrecision_TIME_PRECISION_MINUTE}
+		}
+		if p.IsPinned != nil {
+			c.Flags = &contentv1.PostFlags{Pinned: p.IsPinned}
+		}
+		c.Status = &contentv1.Status{Availability: contentv1.Availability_AVAILABILITY_VISIBLE}
+		c.Coverage = &contentv1.ItemCoverage{CommentsState: contentv1.CommentsState_COMMENTS_STATE_NOT_READ, Reason: "list_only",
+			RepliesAvailable: proto.Bool(false)}
+		c.Extras = extras(map[string]any{"ig.shortcode": p.Shortcode, "ig.product_type": p.ProductType,
+			"ig.media_type": float64(p.MediaType), "ig.discovered_via": discoveredVia(p.DiscoveredVia)})
+		seal(env, c)
+		return []Out{{Topic: topics.ContentPost, Key: env.Id, Msg: c}}
+	}
 	var positions []any
 	for _, t := range p.Usertags {
 		if t.ErasedId != "" {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 )
 
@@ -53,7 +54,7 @@ func (v *Vetter) hold(ctx context.Context) (string, error) {
 			slog.Warn("discovery: exit rests unreadable; vets wait", "err", err)
 			return HoldRestsUnknown, nil
 		}
-		if tier := v.restingTier(rests, time.Now()); tier != "" {
+		if tier := RestingTier(v.Cfg, d.HoldRestingShare, rests, time.Now()); tier != "" {
 			return HoldExitsResting, nil
 		}
 	}
@@ -80,12 +81,11 @@ func (v *Vetter) scheduleBehind(ctx context.Context) (bool, error) {
 	return behind, err
 }
 
-// restingTier returns a static proxy tier with more than
-// hold_resting_share of its exits resting at now, or "". Gateway tiers
-// are left out: their exits are sessions, with no fixed number.
-func (v *Vetter) restingTier(rests map[string]time.Time, now time.Time) string {
-	share := v.Cfg.IG.Discovery.HoldRestingShare
-	for _, t := range v.Cfg.IG.Proxy.Tiers {
+// RestingTier returns a static proxy tier with more than share of its exits
+// resting at now, or "". Gateway tiers are left out: their exits are
+// sessions, with no fixed number.
+func RestingTier(cfg *config.Config, share float64, rests map[string]time.Time, now time.Time) string {
+	for _, t := range cfg.IG.Proxy.Tiers {
 		if t.Kind != "static_list" || len(t.Endpoints) == 0 {
 			continue
 		}

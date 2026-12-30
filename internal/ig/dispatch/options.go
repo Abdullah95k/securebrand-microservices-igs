@@ -19,6 +19,10 @@ type CrawlOptions struct {
 	IncludeHighlights  *bool   `json:"include_highlights,omitempty"`
 	IncludeMedia       *bool   `json:"include_media,omitempty"`
 	VideoPolicy        *string `json:"video_policy,omitempty"`
+	// ListFirst stores the account's posts from its lists and reads each
+	// one's page once, ig.list_first.page_after later. It counts only while
+	// ig.list_first.enabled is on, and never for a hot account.
+	ListFirst *bool `json:"list_first,omitempty"`
 }
 
 // Limits applies o over cfg's ig.limits, enforcing the age cap.
@@ -51,6 +55,7 @@ func Limits(cfg *config.Config, o CrawlOptions) (*igstaskv1.Limits, error) {
 	set(&l.IncludeReels, o.IncludeReels)
 	set(&l.IncludeHighlights, o.IncludeHighlights)
 	set(&l.IncludeMedia, o.IncludeMedia)
+	l.ListFirst = cfg.IG.ListFirst.Enabled && o.ListFirst != nil && *o.ListFirst
 	if o.VideoPolicy != nil {
 		vp, ok := map[string]igstaskv1.VideoPolicy{"none": igstaskv1.VideoPolicy_VIDEO_POLICY_NONE,
 			"thumbnail": igstaskv1.VideoPolicy_VIDEO_POLICY_THUMBNAIL, "sd": igstaskv1.VideoPolicy_VIDEO_POLICY_SD,

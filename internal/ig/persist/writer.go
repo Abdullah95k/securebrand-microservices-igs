@@ -16,6 +16,7 @@ import (
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
 	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/owed"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/store"
@@ -193,14 +194,16 @@ func emptyNil(b []byte) []byte {
 // gone from Instagram only changes its status. A post whose page is walled
 // (status_reason login_wall) is stored from the grid's fields, its counts
 // NULL, unless it is stored already: then only its status changes
-// (REQ-008 fix 15). The reels tab is the only
+// (REQ-008 fix 15). A post known from its account's list alone (list_only)
+// is stored the same way, visible, with the status_reason list_only until its
+// page is stored; one stored already is left as it is. The reels tab is the only
 // source of a reel's views, so a post read from its page keeps the views
 // stored, or takes them from the newest metrics sample that has them.
 func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 	posts = latest(posts, func(p *igv1.Post) string { return strconv.FormatInt(p.MediaPk, 10) })
 	start := time.Now()
 	var rows [][]any
-	var visible, gone, walled []*igv1.Post
+	var visible, gone, walled, listed []*igv1.Post
 	var months []time.Time
 	var owners [][]any
 	for _, p := range posts {
@@ -214,6 +217,13 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 				continue
 			}
 			gone = append(gone, p)
+			continue
+		}
+		if p.ListOnly {
+			if p.Shortcode != "" && p.OwnerPk != 0 {
+				listed = append(listed, p)
+				months = append(months, p.TakenAt.AsTime())
+			}
 			continue
 		}
 		rows = append(rows, postRow(p))
@@ -265,7 +275,7 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 					SELECT `+strings.Join(postCols, ",")+` FROM tmp_posts
 					ON CONFLICT (taken_at, media_pk) DO UPDATE SET `+strings.Join(set, ", ")+`
 					WHERE t.last_seen_at <= EXCLUDED.last_seen_at
-					  AND (t.content_hash IS DISTINCT FROM EXCLUDED.content_hash OR t.status <> 'visible'
+					  AND (t.content_hash IS DISTINCT FROM EXCLUDED.content_hash OR t.status <> 'visible' OR t.status_reason IS NOT NULL
 					   OR t.last_seen_at < EXCLUDED.last_seen_at - interval '1 day')`)
 				if err != nil {
 					return err
@@ -289,6 +299,9 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 					WHERE p.taken_at = tp.taken_at AND p.media_pk = tp.media_pk AND p.play_count IS NULL`); err != nil {
 					return err
 				}
+			}
+			if err := owed.PageStored(ctx, tx, visible); err != nil {
+				return err
 			}
 			if len(owners) > 0 {
 				if _, err := tx.Exec(ctx, `INSERT INTO post_owners (media_pk, user_pk, role)
@@ -314,15 +327,22 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 				}
 				written += tag.RowsAffected()
 			}
-			for _, p := range walled {
+			for _, p := range slices.Concat(walled, listed) {
+				onConflict := `UPDATE SET status = 'unavailable', status_reason = EXCLUDED.status_reason,
+						last_seen_at = EXCLUDED.last_seen_at
+					WHERE t.last_seen_at <= EXCLUDED.last_seen_at`
+				if p.ListOnly {
+					if _, ok := stored[p.MediaPk]; ok {
+						continue // a list says nothing new of it
+					}
+					onConflict = `NOTHING`
+				}
 				ph := make([]string, len(postCols))
 				for i := range ph {
 					ph[i] = "$" + strconv.Itoa(i+1)
 				}
 				tag, err := tx.Exec(ctx, `INSERT INTO posts AS t (`+strings.Join(postCols, ",")+`) VALUES (`+strings.Join(ph, ",")+`)
-					ON CONFLICT (taken_at, media_pk) DO UPDATE SET status = 'unavailable', status_reason = EXCLUDED.status_reason,
-						last_seen_at = EXCLUDED.last_seen_at
-					WHERE t.last_seen_at <= EXCLUDED.last_seen_at`, append([]any{at(p)}, postRow(p)[1:]...)...)
+					ON CONFLICT (taken_at, media_pk) DO `+onConflict, append([]any{at(p)}, postRow(p)[1:]...)...)
 				if err != nil {
 					return err
 				}
@@ -332,7 +352,7 @@ func (w *Writer) Posts(ctx context.Context, posts []*igv1.Post) error {
 						comment_count = m.comment_count, play_count = m.play_count
 					FROM (SELECT like_count, comment_count, play_count, counts_hidden FROM post_metrics
 						WHERE media_pk = $2 ORDER BY captured_at DESC LIMIT 1) m
-					WHERE p.taken_at = $1 AND p.media_pk = $2 AND p.status_reason = 'login_wall'`, at(p), p.MediaPk); err != nil {
+					WHERE p.taken_at = $1 AND p.media_pk = $2 AND p.status_reason IN ('login_wall', 'list_only')`, at(p), p.MediaPk); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(ctx, `INSERT INTO post_index (media_pk, owner_pk, taken_at, shortcode) VALUES ($1, $2, $3, $4)
@@ -448,9 +468,9 @@ func (w *Writer) Metrics(ctx context.Context, ms []*igv1.PostMetrics) error {
 				FROM tmp_pm m JOIN post_index i ON i.media_pk = m.media_pk
 				WHERE p.taken_at = i.taken_at AND p.media_pk = m.media_pk
 				  AND (p.last_seen_at <= m.captured_at
-				   -- A walled post's row has no counts of its own: the newest
+				   -- A walled or list-only post's row has no counts of its own: the newest
 				   -- sample (from the reels tab) gives them, whenever it comes.
-				   OR (p.status_reason = 'login_wall' AND NOT EXISTS (SELECT 1 FROM post_metrics q
+				   OR (p.status_reason IN ('login_wall', 'list_only') AND NOT EXISTS (SELECT 1 FROM post_metrics q
 						WHERE q.media_pk = m.media_pk AND q.captured_at > m.captured_at)))
 				  AND (p.like_count IS DISTINCT FROM CASE WHEN m.counts_hidden THEN NULL ELSE COALESCE(m.like_count, p.like_count) END
 				   OR p.comment_count IS DISTINCT FROM COALESCE(m.comment_count, p.comment_count)

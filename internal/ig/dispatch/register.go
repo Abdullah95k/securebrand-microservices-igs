@@ -59,6 +59,9 @@ func (d *Dispatcher) Register(ctx context.Context, cfg *config.Config, r Registr
 	if err != nil {
 		return res, err
 	}
+	if pl.Tier == TierHot {
+		lim.ListFirst = false // a client's account is read at once
+	}
 	iv := pl.Interval
 	var upk *int64
 	if k, found := d.Resolve(ctx, r.Ref); found {

@@ -36,6 +36,7 @@ func TestEraseRecordApplyReplay(t *testing.T) {
 			(now(), 2, 100, 7, 9, '\x09', 'under their post', now(), '\x00', now(), now())`,
 		`INSERT INTO comment_authors (author_key, author_pk, username, first_seen_at, last_seen_at) VALUES ('\x07', 7, 'gone', now(), now())`,
 		`INSERT INTO media (media_id, source_media_id, variant, kind, owner_type, user_pk) VALUES (gen_random_uuid(), 'profile:7', 'original', 'profile_pic', 'profile', 7)`,
+		`INSERT INTO post_pages (media_pk, user_pk, owner_pk, shortcode, taken_at, next_try_at) VALUES (100, 7, 7, 'C1', now(), now()), (101, 7, 8, 'C2', now(), now())`,
 	} {
 		if _, err := db.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -63,13 +64,16 @@ func TestEraseRecordApplyReplay(t *testing.T) {
 	}
 	stand := suppress.StandPK(x.Replacement)
 	checks := map[string]int64{
-		`SELECT count(*) FROM profiles`:                                                  0,
-		`SELECT count(*) FROM profile_snapshots`:                                         0,
-		`SELECT count(*) FROM comment_authors`:                                           0,
-		`SELECT count(*) FROM media WHERE owner_type = 'profile'`:                        0,
-		`SELECT count(*) FROM posts WHERE owner_pk = 7`:                                  0,
-		`SELECT count(*) FROM comments WHERE text = 'as written' AND author_pk < 0`:      1,
-		`SELECT count(*) FROM comments WHERE text = 'under their post' AND owner_pk < 0`: 1,
+		`SELECT count(*) FROM profiles`:                                                                                                 0,
+		`SELECT count(*) FROM profile_snapshots`:                                                                                        0,
+		`SELECT count(*) FROM comment_authors`:                                                                                          0,
+		`SELECT count(*) FROM media WHERE owner_type = 'profile'`:                                                                       0,
+		`SELECT count(*) FROM posts WHERE owner_pk = 7`:                                                                                 0,
+		`SELECT count(*) FROM post_pages WHERE user_pk = 7 OR owner_pk = 7`:                                                             0,
+		`SELECT count(*) FROM post_pages WHERE media_pk = 100 AND outcome = 'erased'`:                                                   1,
+		`SELECT count(*) FROM post_pages WHERE media_pk = 101 AND settled_at IS NULL`:                                                   1,
+		`SELECT count(*) FROM comments WHERE text = 'as written' AND author_pk < 0`:                                                     1,
+		`SELECT count(*) FROM comments WHERE text = 'under their post' AND owner_pk < 0`:                                                1,
 		`SELECT count(*) FROM posts WHERE usertags @> '[{"erased_id":"ig:account:erased:first"}]' AND NOT usertags::text LIKE '%gone%'`: 1,
 	}
 	for q, want := range checks {

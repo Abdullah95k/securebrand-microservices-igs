@@ -517,6 +517,76 @@ What it may cost: at most 20 missing posts a visit (`stage.MaxMissingPerVisit`) 
 - `ig.schedule.grid_full_every: 0` stops the weekly read; `scheduler.post_refresh.detect_deletions: false` stops all of it.
 - Not covered: posts deleted before igs first read the account, and an archived post that its owner shows again stays marked.
 
+## List first
+
+Since 30 December 2026 (the owner's decision) an account can be read **list first**: a new post is stored from its account's list alone, and its own page is opened **once**, about 24 hours after the post was written. The page gives its likes, every comment and its exact time. That is one page load a post instead of about eight (the first, about six re-reads and the 30-day check). Clients' (hot) accounts are never read this way.
+
+**Switched on by two things together:** `ig.list_first.enabled: true`, and the account's option `list_first`. For such an account the re-reads of its posts and the 30-day check are off. Comparing lists for deleted posts goes on.
+
+1. **At the visit** a new post is stored with what the list says: text, hashtags, type, time by its ID (at most a day early). A reel has the counts of the reels tab. Its row in `posts` is `visible` with `status_reason` `list_only`. In `content.post.v1` it is a full event, so its text can be used at once: `published_at` with precision MINUTE, no counts (missing, never 0), `coverage` NOT_READ with reason `list_only`. A reel that only the reels tab shows comes without its text, so its event is partial until its page is read. A post is published this way once: no such event follows the page's. Its pictures come with the page.
+2. **What is owed** stands in the table `post_pages`, written before the post is published. A row closes only when its page is stored *and* its comments are read, or when the page says the post is gone or private. Its age, a restart, an ended job or a full queue close nothing.
+3. **Every minute** the scheduler hands out pages whose time has come, on the slowest lane, as jobs of kind `refresh`: hot accounts' first, then the newest posts. A page that wasn't read goes out again after 1, 2, 4 and so on up to 24 hours, for as long as it takes.
+4. **When the page is stored** the same row gets the exact time and its counts, `list_only` goes away, and the full event follows under the same ID. A consumer that keys posts by `published_at` must replace the earlier one.
+
+**Behind the login wall** (about 2.6% of pages): the page stays owed, counted apart as `walled`, and is tried again after 1, 2, 4, 8, 16 and then every 30 days.
+
+| Setting (`ig.list_first`) | Default | Meaning |
+|---|---|---|
+| `enabled` | false | Off: the option is ignored, new posts are read at once. Pages owed by then are still read |
+| `page_after` | 24h | When a page is due, counted from its post |
+| `pages_per_hour` | 1000 | The most that is handed out in an hour |
+| `max_in_flight` | 300 | Handed out and not read yet |
+| `hold_resting_share` | 0.5 | Nothing is handed out while more of the exits rest |
+
+**Switch it on**, after the setting is live. Each step prints numbers only, no names:
+
+```bash
+kubectl -n igs exec -i deploy/igs-api -- igsctl profiles list-first --file - < accounts.txt
+```
+
+New accounts, with a first read of three days:
+
+```bash
+kubectl -n igs exec -i deploy/igs-api -- igsctl profiles import --file - --list-first --max-age-days 3 --counts < accounts.txt
+```
+
+**Posts whose comments were skipped before**, while comments were off for these accounts: count them, then have their pages read.
+
+```bash
+kubectl -n igs exec deploy/igs-api -- igsctl pages owe --since 72h
+```
+
+```bash
+kubectl -n igs exec deploy/igs-api -- igsctl pages owe --since 72h --apply
+```
+
+`include_comments: false` can stay on such an account: an owed page is always read with its comments. It then only matters if list first is switched off.
+
+**Look at it** (reads only):
+
+```bash
+kubectl -n igs exec deploy/igs-api -- igsctl pages count
+```
+
+| Metric | Meaning |
+|---|---|
+| `igs_post_pages_pending{state="waiting"}` | Posts whose page isn't read yet. In balance this is about a day's posts |
+| `igs_post_pages_pending{state="walled"}` | Those behind the login wall at the last try |
+| `igs_post_pages_oldest_seconds` | How long the oldest waiting one has been owed (walled ones left out). About 86,400 is normal |
+| `igs_post_pages_completed_last_hour` | Pages read in the last hour |
+| `igs_post_pages_handed_out_total` | Pages handed out, tries included. Far above the completed ones: pages are lost or fail |
+| `igs_post_pages_held{reason}` | 1 while nothing is handed out: `exits_resting` or `rests_unknown` |
+
+The leader scheduler alone sets them, and a former leader keeps its last values: read them through the leader, like the other gauges of the scheduler. Worth an alert: the oldest over 7 days (`> 604800`), and `waiting` not falling for 2 days while it is above a day's posts.
+
+**Pending keeps growing:** compare `completed_last_hour` with a day's new posts divided by 24. If `held` is 0 and the exits have room, raise `pages_per_hour`. If exits rest, there are more posts than the addresses can read: add addresses or take accounts off the list.
+
+**Back:** `enabled: false` (new posts are read at once again, what is owed is still read), or for some accounts:
+
+```bash
+kubectl -n igs exec -i deploy/igs-api -- igsctl profiles list-first --off --file - < accounts.txt
+```
+
 ## Reels that only the reels tab shows
 
 An account can keep a reel out of its grid. Since 28 December 2026 igs reads such a reel like any other post: when the reels tab shows a reel that is neither stored nor started from the grid, the visit starts its page and comments, at most 20 a visit (`stage.MaxReelsStarted`; the owner's number).

@@ -56,6 +56,9 @@ message Limits {
   // Read the profile's reels tab, for each reel's views.
   bool include_reels = 20;
   bool include_highlights = 21;
+  // Store the posts of the lists without opening their pages, and owe each
+  // page (ig.list_first, post_pages).
+  bool list_first = 22;
   // fbs's max_depth, include_replies and include_comment_media: no replies
   // logged out.
   reserved 4, 6, 9;
