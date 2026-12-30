@@ -558,10 +558,13 @@ func post(p *igv1.Post) []Out {
 		c.Mentions = append(c.Mentions, accountRef(0, m))
 	}
 	if p.ListOnly {
-		// Known from its account's list alone (ig.list_first): partial, its
-		// time from its pk (precision minute, D-013), its counts unset and
-		// its comments not read. The page's event, which has it all, follows.
-		env.Partial = true
+		// Known from its account's list alone (ig.list_first): its text, its
+		// time from its pk (precision minute, D-013), its counts unset
+		// (unknown, never 0) and its comments not read. It is a full event,
+		// as consumers take no text from a partial one. The page's event
+		// follows, and none like this after it. Where the list doesn't show
+		// the text it is partial: an unset text would say that there is none.
+		env.Partial = p.TextUnknown
 		if p.TakenAt != nil {
 			c.PublishedAt = &contentv1.Time{At: timestamppb.New(p.TakenAt.AsTime().Truncate(time.Minute)),
 				Precision: contentv1.TimePrecision_TIME_PRECISION_MINUTE}

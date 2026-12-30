@@ -12,6 +12,7 @@ import (
 
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 
+	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
 	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/fakeig"
@@ -51,6 +52,32 @@ func registerListFirst(t *testing.T, s *Stack, username, tier string) *dispatch.
 		t.Fatalf("%s's first read: %s", username, st)
 	}
 	j, err := s.Dispatch.Get(ctx, r.Backfill.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+// listVisit has the planner read the account's list now, and returns the job once
+// it ended.
+func listVisit(t *testing.T, s *Stack, userPK int64) *dispatch.Job {
+	t.Helper()
+	ctx := context.Background()
+	const visits = `SELECT count(*) FROM jobs WHERE kind = 'scheduled' AND user_pk = $1`
+	before := count(t, s, visits, userPK)
+	if _, err := s.DB.Exec(ctx, `UPDATE profile_schedule SET next_run_at = now() WHERE user_pk = $1`, userPK); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); count(t, s, visits, userPK) == before; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no scheduled visit")
+		}
+	}
+	id := one[uuid.UUID](t, s, `SELECT job_id FROM jobs WHERE kind = 'scheduled' AND user_pk = $1 ORDER BY created_at DESC LIMIT 1`, userPK)
+	if st := s.WaitStatus(t, id.String(), time.Minute); st != "completed" {
+		t.Fatalf("visit: %s", st)
+	}
+	j, err := s.Dispatch.Get(ctx, id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +141,11 @@ func TestListFirst(t *testing.T) {
 		t.Fatalf("%d pages are due sooner than a day after their post", n)
 	}
 
+	// The list again while the pages are owed says nothing new.
+	if c := listVisit(t, s, acc.PK).Counters; c["posts_listed"] != 0 || c["posts_detailed"] != 0 {
+		t.Fatalf("a second visit while the pages are owed: %v, want nothing listed", c)
+	}
+
 	// The hot account's option is ignored.
 	if c := registerListFirst(t, s, hot.Username, "hot").Counters; c["posts_detailed"] == 0 || c["posts_listed"] != 0 {
 		t.Fatalf("a hot account's first read: %v, want its pages read at once", c)
@@ -155,56 +187,51 @@ func TestListFirst(t *testing.T) {
 	if _, err := s.DB.Exec(ctx, `UPDATE post_refresh SET next_refresh_at = now()`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(ctx, `UPDATE profile_schedule SET next_run_at = now() WHERE user_pk = $1`, acc.PK); err != nil {
-		t.Fatal(err)
-	}
-	visit := ""
-	for deadline := time.Now().Add(30 * time.Second); visit == ""; time.Sleep(100 * time.Millisecond) {
-		_ = s.DB.QueryRow(ctx, `SELECT job_id::text FROM jobs WHERE kind = 'scheduled' AND user_pk = $1`, acc.PK).Scan(&visit)
-		if time.Now().After(deadline) {
-			t.Fatal("no scheduled visit")
-		}
-	}
-	if st := s.WaitStatus(t, visit, time.Minute); st != "completed" {
-		t.Fatalf("visit: %s", st)
-	}
-	j, err := s.Dispatch.Get(ctx, uuid.MustParse(visit), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c := j.Counters; c["posts_listed"] != int64(len(added)) || c["posts_detailed"] != 0 {
+	if c := listVisit(t, s, acc.PK).Counters; c["posts_listed"] != int64(len(added)) || c["posts_detailed"] != 0 {
 		t.Fatalf("visit: %v, want %d new posts from the list and no page", c, len(added))
 	}
 	readOwed(t, s, pages, 0)
 	truth, _ = s.World.Truth(acc.Username, since)
 	checkTruth(t, s, truth)
 
-	// content.post.v1: first what the list says, partial, its time to the
-	// minute and no count; then the whole post with its exact time.
+	// And again with every page read: no event from the list may follow the
+	// page's, which has what the list doesn't show.
+	if c := listVisit(t, s, acc.PK).Counters; c["posts_listed"] != 0 || c["posts_detailed"] != 0 {
+		t.Fatalf("a visit after every page was read: %v, want nothing listed", c)
+	}
+
+	// content.post.v1: first what the list says, whole, its time to the
+	// minute and no count; then the page's with its exact time, and last.
 	last := map[string]*contentv1.Post{}
-	partial := map[string]int{}
+	listed := map[string]int{}
 	for _, r := range s.ReadTopic(t, topics.ContentPost, 3*time.Second) {
 		p := &contentv1.Post{}
 		if err := proto.Unmarshal(r.Value, p); err != nil {
 			t.Fatal(err)
 		}
+		id := p.Envelope.Id
 		if p.AccountId != "ig:account:"+strconv.FormatInt(acc.PK, 10) {
 			continue
 		}
 		if p.Envelope.Partial {
-			partial[p.Envelope.Id]++
-			if last[p.Envelope.Id] != nil || p.Counts != nil || p.PublishedAt.GetPrecision() != contentv1.TimePrecision_TIME_PRECISION_MINUTE ||
-				p.Coverage.GetCommentsState() != contentv1.CommentsState_COMMENTS_STATE_NOT_READ {
-				t.Fatalf("a post from the list: %v", p)
-			}
+			t.Fatalf("a partial event: %v", p)
 		}
-		last[p.Envelope.Id] = p
+		if p.Coverage.GetReason() == "list_only" {
+			listed[id]++
+			if last[id] != nil || p.Counts != nil || p.Text.GetText() == "" || p.PublishedAt.GetPrecision() != contentv1.TimePrecision_TIME_PRECISION_MINUTE ||
+				p.Coverage.GetCommentsState() != contentv1.CommentsState_COMMENTS_STATE_NOT_READ {
+				t.Fatalf("a post from the list, after %v: %v", last[id], p)
+			}
+		} else if l := last[id]; l != nil && (l.Text.GetText() != p.Text.GetText() || p.Envelope.Version <= l.Envelope.Version) {
+			t.Errorf("%s: %q (version %d) after %q (version %d)", id, p.Text.GetText(), p.Envelope.Version, l.Text.GetText(), l.Envelope.Version)
+		}
+		last[id] = p
 	}
 	for _, pt := range truth.Posts {
 		id := "ig:post:" + strconv.FormatInt(pt.PK, 10)
-		if p := last[id]; p == nil || p.Envelope.Partial || partial[id] != 1 || p.Counts.GetComments().GetValue() != pt.CommentCount ||
+		if p := last[id]; p == nil || p.Coverage.GetReason() == "list_only" || listed[id] != 1 || p.Counts.GetComments().GetValue() != pt.CommentCount ||
 			p.PublishedAt.GetPrecision() != contentv1.TimePrecision_TIME_PRECISION_EXACT || !p.PublishedAt.At.AsTime().Equal(pt.TakenAt.Truncate(time.Second)) {
-			t.Errorf("%s: %d events from the list, then %v", id, partial[id], p)
+			t.Errorf("%s: %d events from the list, then %v", id, listed[id], p)
 		}
 	}
 }
@@ -282,7 +309,30 @@ func TestListFirstEnds(t *testing.T) {
 	s, pages := listFirstStack(t, spec())
 	ctx := context.Background()
 	acc := s.World.Profiles()[0]
+	hidden, err := s.World.HideFromGrid(acc.Username, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	registerListFirst(t, s, acc.Username, "warm")
+	// Only the reels tab shows this one, without its text: that is unknown.
+	unknown := map[int64]bool{}
+	for _, r := range s.ReadTopic(t, topics.Post, 2*time.Second) {
+		m := &igv1.Post{}
+		if err := proto.Unmarshal(r.Value, m); err != nil {
+			t.Fatal(err)
+		}
+		if m.ListOnly {
+			unknown[m.MediaPk] = m.TextUnknown
+		}
+	}
+	for pk, got := range unknown {
+		if got != (pk == hidden[0].PK) {
+			t.Errorf("post %d: text unknown %v", pk, got)
+		}
+	}
+	if !unknown[hidden[0].PK] {
+		t.Error("the reel out of the grid isn't stored with its text unknown")
+	}
 	truth, _ := s.World.Truth(acc.Username, time.Now().AddDate(-1, 0, 0))
 	var open, gated []int64
 	for _, pt := range truth.Posts {

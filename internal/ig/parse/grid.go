@@ -14,11 +14,14 @@ import (
 // GridItem is one post as the profile grid shows it: no counts, no exact
 // time (the pk encodes it), no renditions; the post page has those.
 type GridItem struct {
-	MediaPK      int64
-	Shortcode    string
-	MediaType    igv1.MediaType
-	ProductType  string
-	Caption      string
+	MediaPK     int64
+	Shortcode   string
+	MediaType   igv1.MediaType
+	ProductType string
+	Caption     string
+	// CaptionShown: the list has the caption's field, if only to say that
+	// there is none.
+	CaptionShown bool
 	AltText      string
 	ThumbnailURL string
 	OwnerPK      int64
@@ -151,7 +154,8 @@ func gridItem(n gjson.Result, rep *walk.Report) (GridItem, bool) {
 	it := GridItem{
 		MediaPK: pk, Shortcode: code, MediaType: igv1.MediaType(walk.Int64(n.Get("media_type"))),
 		ProductType: n.Get("product_type").String(), Caption: walk.First(n, "caption.text", "edge_media_to_caption.edges.0.node.text").String(),
-		AltText: n.Get("accessibility_caption").String(), ThumbnailURL: walk.First(n, "display_uri", "display_url", "thumbnail_src").String(),
+		CaptionShown: n.Get("caption").Exists() || n.Get("edge_media_to_caption").Exists(),
+		AltText:      n.Get("accessibility_caption").String(), ThumbnailURL: walk.First(n, "display_uri", "display_url", "thumbnail_src").String(),
 		OwnerPK: walk.Int64(walk.First(n, "user.pk", "owner.pk")), OwnerID: walk.First(n, "user.id", "owner.id").String(),
 	}
 	if t := TakenAtFromPK(pkStr); !t.IsZero() {

@@ -66,7 +66,7 @@ func (s *ProfileStage) listOnly(ctx context.Context, t *igstaskv1.Task, posts []
 		it := shown[sc.MediaPk]
 		post := &igv1.Post{MediaPk: sc.MediaPk, Shortcode: sc.Shortcode, OwnerPk: sc.OwnerPk, TakenAt: sc.TakenAt, MediaType: sc.MediaType,
 			ProductType: sc.ProductType, Permalink: sc.Permalink, DiscoveredVia: igv1.DiscoveredVia_DISCOVERED_VIA_GRID,
-			Caption: it.Caption, AccessibilityCaption: it.AltText, ListOnly: true}
+			Caption: it.Caption, AccessibilityCaption: it.AltText, ListOnly: true, TextUnknown: !it.CaptionShown}
 		post.Hashtags, post.Mentions = parse.CaptionTags(it.Caption)
 		if reels {
 			post.DiscoveredVia = sc.DiscoveredVia
