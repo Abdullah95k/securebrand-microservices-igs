@@ -9,6 +9,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-igs/configs"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/htmlx"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/registry"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/scrape/session"
 )
@@ -27,6 +28,7 @@ func Hooks() session.Hooks {
 			return tok, htmlx.Valid(tok)
 		},
 		IsWall: IsWall,
+		Shows:  parse.Shows,
 	}
 }
 

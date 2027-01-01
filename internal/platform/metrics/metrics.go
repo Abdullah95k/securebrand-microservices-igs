@@ -54,6 +54,7 @@ var (
 	Requests       = counterVec("ig_requests_total", "Platform requests by query and response class.", "query", "class", "tier")
 	RequestSeconds = histVec("ig_request_seconds", "Platform request latency.", prometheus.ExponentialBuckets(0.05, 2, 10), "query", "tier")
 	ResponseBytes  = histVec("ig_response_bytes", "Decoded platform response size.", prometheus.ExponentialBuckets(1024, 2, 12), "query")
+	PageRefused    = counterVec("page_refused_total", "Page loads Instagram refused (rate_limited, login_wall, checkpoint), by what said so: http 429, http 401, http 403, http 400, block page (the words of a refusal on a page without what was asked for), redirect to login, redirect to checkpoint.", "reason")
 	ProxyBytes     = counterVec("proxy_bytes_total", "Wire bytes through each proxy tier.", "tier", "dir")
 
 	// Parsing.

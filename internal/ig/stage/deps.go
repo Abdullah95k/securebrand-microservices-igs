@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"golang.org/x/time/rate"
 
 	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
 	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
@@ -205,6 +206,10 @@ func (d *Deps) observeLoad(pl *session.PageLoad, err error, lane igstaskv1.Lane)
 	}
 }
 
+// refusedPages bounds how many refused pages a pod keeps: three, then one
+// every five minutes.
+var refusedPages = rate.Sometimes{First: 3, Interval: 5 * time.Minute}
+
 // load fetches a page with id, bootstrapping it if it has no tokens yet.
 // An exit that walls a fresh identity's first page load rests
 // (ig.page_wall_rest): some ISP exits send every page load to the login
@@ -219,6 +224,11 @@ func (d *Deps) load(ctx context.Context, id *session.Identity, url string, lane 
 	}
 	if pl != nil && pl.Class == detect.LoginWall && fresh && id.Endpoint.URL != "" && d.Cfg.IG.PageWallRest > 0 {
 		d.Pool.RestExit(id, d.Cfg.IG.PageWallRest, "page_wall")
+	}
+	if pl != nil && pl.Class.Blocking() && len(pl.HTML) > 0 {
+		refusedPages.Do(func() {
+			d.keepPage(ctx, "page_refused", "", pl.Class, pl.HTML, map[string]any{"status": pl.Status, "reason": pl.Reason})
+		})
 	}
 	if err != nil {
 		return pl, err

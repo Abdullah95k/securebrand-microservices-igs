@@ -9,12 +9,14 @@ func TestRefusedStatuses(t *testing.T) {
 	r.BlockMarkers = append(r.BlockMarkers, []byte(`Please wait a few minutes`))
 	r.LoginMarkers = append(r.LoginMarkers, []byte(`"require_login":true`))
 	for _, tc := range []struct {
-		name   string
-		in     Input
-		want   Class
-		expect string
+		name string
+		in   Input
+		want Class
+		why  string // the reason, where it matters
 	}{
 		{"401 wait", Input{Status: 401, Body: []byte(`{"message":"Please wait a few minutes before you try again.","require_login":true}`), Expect: "graphql"}, RateLimited, ""},
+		{"401 wait, a page", Input{Status: 401, Body: []byte(`<html>Please wait a few minutes before you try again.</html>`), Expect: "html"}, RateLimited, "http 401"},
+		{"200 wait, a page", Input{Status: 200, Body: []byte(`<html>Please wait a few minutes before you try again.</html>`), Expect: "html"}, RateLimited, "block page"},
 		{"401 login", Input{Status: 401, Body: []byte(`{"require_login":true,"status":"fail"}`), Expect: "graphql"}, LoginWall, ""},
 		{"403 checkpoint", Input{Status: 403, Body: []byte(`{"message":"checkpoint_required"}`), Expect: "graphql"}, Checkpoint, ""},
 		{"403 bare", Input{Status: 403, Body: []byte(`forbidden`), Expect: "html"}, SoftError, ""},
@@ -23,7 +25,7 @@ func TestRefusedStatuses(t *testing.T) {
 		{"400 stale", Input{Status: 400, Errors: []GQLError{{Code: 1675012, Message: "PersistedQueryNotFound"}}, Expect: "graphql"}, RegistryStale, ""},
 		{"200 ok", Input{Status: 200, Body: []byte(`{"data":{}}`), HasData: true, Expect: "graphql"}, OK, ""},
 	} {
-		if got, reason := r.Classify(tc.in); got != tc.want {
+		if got, reason := r.Classify(tc.in); got != tc.want || tc.why != "" && reason != tc.why {
 			t.Errorf("%s: %v (%s), want %v", tc.name, got, reason, tc.want)
 		}
 	}

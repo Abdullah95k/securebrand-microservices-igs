@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -53,6 +54,11 @@ type Hooks struct {
 	// IsWall reports a redirect path that leads to a login or checkpoint
 	// wall; the loader does not follow it, so the redirect is classified.
 	IsWall func(path string) bool
+	// Shows, when set, reports whether a page served with status 200 holds
+	// what its address asks for. The words that mark a block page
+	// (detect.Rules.BlockMarkers) are then someone's own, in a caption or a
+	// comment, and the page is a good one.
+	Shows func(path string, html []byte) bool
 	// AfterLoad, when set, runs on every good page before its tokens are
 	// checked. It may set cookies, or answer an interstitial (Facebook's
 	// cookie-consent wall) and return true to load the page again;
@@ -135,7 +141,13 @@ func (l *Loader) Load(ctx context.Context, id *Identity, rawURL string) (*PageLo
 		}
 		cls, reason := l.Rules.Classify(detect.Input{Status: resp.Status, Location: resp.Location,
 			ContentType: resp.Header.Get("Content-Type"), Body: resp.Body, Expect: "html"})
+		if cls == detect.RateLimited && resp.Status == http.StatusOK && l.shows(target, resp.Body) {
+			cls, reason = detect.OK, ""
+		}
 		metrics.Requests.WithLabelValues("page_html", cls.String(), id.Endpoint.Tier).Inc()
+		if cls.Blocking() {
+			metrics.PageRefused.WithLabelValues(reason).Inc()
+		}
 		if l.Browser != nil {
 			l.Browser.Observe()
 		}
@@ -174,6 +186,12 @@ func (l *Loader) Load(ctx context.Context, id *Identity, rawURL string) (*PageLo
 		return pl, nil
 	}
 	return nil, fmt.Errorf("%w: too many redirects for %s", ErrBootstrap, rawURL)
+}
+
+// shows is Hooks.Shows for a full address.
+func (l *Loader) shows(rawURL string, html []byte) bool {
+	u, err := url.Parse(rawURL)
+	return err == nil && l.Hooks.Shows != nil && l.Hooks.Shows(u.Path, html)
 }
 
 // Bootstrap loads url (usually the target page) with retries on fresh

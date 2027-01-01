@@ -281,7 +281,7 @@ func (r Rules) Classify(in Input) (Class, string) {
 			}
 		}
 		for _, m := range r.BlockMarkers {
-			if bytes.Contains(head, m) {
+			if in.Status < 400 && bytes.Contains(head, m) { // else refused names the status
 				return RateLimited, "block page"
 			}
 		}
