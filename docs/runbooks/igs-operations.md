@@ -45,6 +45,7 @@ The scheduler's pod has the proxy tiers when the `proxies` Secret exists, so its
 |---|---|---|
 | Request outcomes | `igs_ig_requests_total{query,class,tier}` | `ok` ≥ 95% |
 | Block rate | classes `rate_limited`, `login_wall`, `checkpoint`; `igs:ig_block_ratio:rate5m`; `igs_fleet_block_rate` | < 5% (Phase 0's threshold) |
+| Refused pages | `igs_page_refused_total{reason}`: what said so (`http 429`, `http 401`, `block page`, `redirect to login`) | flat |
 | Fleet ceiling | `igs:ig_leader:aimd_ceiling_rps`, `igs:ig_leader:fleet_rps` | ceiling stable or rising; fleet rate close to it while there is backlog |
 | Identity churn | `igs_identity_retired_total{tier,reason}` | mostly `max_requests` (identities retire after 500 to 750 requests by design) |
 | Identity pool | `igs_identities{tier,state}`; `igs_identity_shortfall_total{tier,reason}` | `waiting` 0; shortfalls flat ([Identity pool](#identity-pool)) |
@@ -129,9 +130,15 @@ The fleet therefore reads at most exits × `ig.exit_rps`: 2.5 requests a second 
 
 What to do when exits keep resting:
 1. Compare `igs_exit_rests_total` by reason with `igs_exits_resting` and `igs_exits`.
-2. **Rate limits:** a steady stream of `rate_limited` rests means `ig.exit_rps` is above what Instagram tolerates per IP. Lower it, or add exits to keep the throughput.
-3. **Checkpoints and page walls:** these mean the provider's IPs are flagged. Replace those endpoints in the `igs-proxies` Secret.
-4. **Every exit resting:** the crawl stops until rests end. If it lasts, add exits from another provider or subnet.
+2. **Is it the address or the page?** Look at `igs_page_refused_total` by reason and at the log line `task failed after retries`. A limited address answers 429, and the same task succeeds on the next one. When the same few tasks fail run after run on every address, it hangs on their pages, and a lower pace changes nothing. That happened on 31 December 2026: the words "rate limit" or "temporarily blocked" in a page counted as a refusal, and one such post rested up to 15 addresses. Now a page that shows the post or account asked for is never a refusal. The first refused pages of each pod, then one every five minutes, are kept under the query `page_refused`; this describes them without showing any content:
+
+   ```bash
+   kubectl -n igs exec deploy/igs-scheduler -- igsctl raw shapes --query page_refused --since 24h
+   ```
+
+3. **Rate limits:** a steady stream of `rate_limited` rests with `http 429` means `ig.exit_rps` is above what Instagram tolerates per IP. Lower it, or add exits to keep the throughput.
+4. **Checkpoints and page walls:** these mean the provider's IPs are flagged. Replace those endpoints in the `igs-proxies` Secret.
+5. **Every exit resting:** the crawl stops until rests end. If it lasts, add exits from another provider or subnet.
 
 ## Identity pool
 

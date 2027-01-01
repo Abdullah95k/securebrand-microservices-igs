@@ -406,11 +406,11 @@ Are any logged?
 **Health.** `/healthz` reports the process is alive. `/readyz` checks each binary's own dependencies: Postgres, Kafka, Valkey or S3, as that binary uses them.
 
 **Metrics.**
-- Prefix `igs_`, 58 metric variables.
+- Prefix `igs_`, 59 metric variables.
 - Key ones for "is it working":
   - `igs_ig_requests_total` by outcome and query;
   - `igs_ig_response_bytes` and `igs_proxy_bytes_total`;
-  - `igs_exit_rests_total`;
+  - `igs_exit_rests_total`, and `igs_page_refused_total` (refused page loads, by what said so);
   - `igs_identity_hops_total`, `igs_identity_retired_total` and `igs_identity_unparked_total`;
   - `igs_parse_missing_field_total` (drift);
   - `igs_post_page_unread_total` (posts whose page didn't show them, by what it held);

@@ -30,6 +30,8 @@ import (
 // Shape is one response's structure.
 type Shape struct {
 	Class string `json:"class"`
+	// Reason is why a page counts as refused (query page_refused).
+	Reason string `json:"reason,omitempty"`
 	// Held is what a post page held in place of its post (parse.Held*).
 	Held  string `json:"held,omitempty"`
 	Title string `json:"title,omitempty"`
@@ -67,11 +69,15 @@ var titles = []string{"Instagram", "Page not found • Instagram", "Page not fou
 	"Log in • Instagram", "Log into Instagram", "Post isn't available • Instagram", "Post not found • Instagram", "Restricted profile • Instagram", "Error"}
 
 var phrases = []string{"isn't available", "Page not found", "Page Not Found", "may be broken", "may have been removed",
-	"Restricted", "age-restricted", "in your country", "in your region", "Something went wrong", "Log in to continue", "Sensitive"}
+	"Restricted", "age-restricted", "in your country", "in your region", "Something went wrong", "Log in to continue", "Sensitive",
+	"Please wait a few minutes", "emporarily blocked", "emporarily Blocked", "rate limit", "Rate limit"}
 
 // Of describes a kept line.
 func Of(l rawsink.Line) Shape {
 	s := Shape{Class: l.Class, modules: map[string]bool{}}
+	if l.Query == "page_refused" {
+		s.Reason, _ = l.Vars["reason"].(string)
+	}
 	body := []byte(l.Text)
 	if len(l.Body) > 0 {
 		body = l.Body
@@ -323,7 +329,7 @@ func (g *Set) Add(s Shape) {
 }
 
 func (s *Shape) id() string {
-	return fmt.Sprintf("%q", []any{s.Class, s.Held, s.Title, s.Phrases, s.Routes, s.Pages, s.Views, s.Props, s.Queries, s.Data, s.Errors, s.NamesPost})
+	return fmt.Sprintf("%q", []any{s.Class, s.Reason, s.Held, s.Title, s.Phrases, s.Routes, s.Pages, s.Views, s.Props, s.Queries, s.Data, s.Errors, s.NamesPost})
 }
 
 // Top sorts the groups and keeps the n largest; Count still counts all.
