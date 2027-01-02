@@ -140,6 +140,8 @@ type Post struct {
 	// Page, when set, is what the post's page holds in place of the post
 	// (Page*).
 	Page string
+	// broken: SetBrokenComments.
+	broken *brokenComments
 }
 
 // What a post's page can hold in place of the post (Post.Page).

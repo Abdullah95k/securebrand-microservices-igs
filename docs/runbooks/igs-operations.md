@@ -874,10 +874,12 @@ Walled posts get no refreshes. If a later full run reads the page, the post beco
 
 **Per-post comment coverage** (REQ-008 fix 15). When a job ends, each visible post it read gets `posts.comments_state` (in the API as `comments_state`):
 - `complete`: the read went from the first comment page to the last, or the post has no comments;
-- `truncated`: a login wall stopped the read;
+- `truncated`: a login wall stopped the read, or Instagram sent an error beside the list twice, to visitors on two exits (the job's `comment_lists_broken` counts such answers);
 - `partial`: the job's comment cap (`max_comments_per_post`) stopped it, or it didn't finish (a failed task, a cancelled job);
 - `none`: never read (walled posts, and posts read before this fix);
 - a scheduled refresh reads only the comments since the last read, so it keeps the last state (`none` becomes `partial`); a skipped post (unchanged, or comments not asked for) keeps its state too.
+
+An empty list isn't taken for the end of the comments when something speaks against it: a page that counts comments and holds none has them read by query, and a list with an error beside it is asked for once more through another exit.
 
 `posts.comments_collected` is the post's visible top-level comments stored. The persister keeps it current as comments arrive or are marked deleted. Logged out, Instagram serves no replies, while its comment count includes them: compare the two only as information. The job's completeness gains `posts_capped`.
 

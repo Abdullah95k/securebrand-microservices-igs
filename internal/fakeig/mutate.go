@@ -3,6 +3,7 @@ package fakeig
 import (
 	"errors"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -159,6 +160,45 @@ func (w *World) SetPostPage(pk int64, page string) error {
 		return errors.New("fakeig: no post")
 	}
 	post.Page = page
+	return nil
+}
+
+// brokenComments are the comment answers of a post that come back empty.
+type brokenComments struct {
+	left      atomic.Int64 // < 0: every one
+	from      int
+	withError bool
+	inPage    bool
+}
+
+func (b *brokenComments) due(offset int) bool {
+	for b != nil && offset >= b.from {
+		n := b.left.Load()
+		if n == 0 {
+			return false
+		}
+		if n < 0 || b.left.CompareAndSwap(n, n-1) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetBrokenComments answers the next n comment queries of the post that
+// start at or past its comment number from with an empty list that ends there
+// (n < 0: every one); withError puts the error of a list Instagram could not
+// read beside it. inPage leaves the comments out of the post's page too,
+// which still counts them.
+func (w *World) SetBrokenComments(pk int64, n, from int, withError, inPage bool) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	post := w.posts[pk]
+	if post == nil {
+		return errors.New("fakeig: no post")
+	}
+	b := &brokenComments{from: from, withError: withError, inPage: inPage}
+	b.left.Store(int64(n))
+	post.broken = b
 	return nil
 }
 
