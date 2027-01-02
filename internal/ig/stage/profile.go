@@ -1064,6 +1064,7 @@ func (s *ProfileStage) startReels(ctx context.Context, t *igstaskv1.Task, sc *ig
 		return later("not looked up", err)
 	}
 	var children []*igstaskv1.Task
+	shown := map[int64]parse.GridItem{} // the tab shows a reel's picture, but no text
 	for _, r := range reels {
 		if len(children) == room {
 			break
@@ -1083,8 +1084,9 @@ func (s *ProfileStage) startReels(ctx context.Context, t *igstaskv1.Task, sc *ig
 			Permalink: permalink(d.base(), r.Shortcode, "clips"), MediaType: igv1.MediaType_MEDIA_TYPE_VIDEO, ProductType: "clips",
 			DiscoveredVia: igv1.DiscoveredVia_DISCOVERED_VIA_REELS,
 		}))
+		shown[r.MediaPK] = parse.GridItem{ThumbnailURL: r.ThumbnailURL}
 	}
-	if err := s.startPosts(ctx, t, children, nil, nil, c); err != nil {
+	if err := s.startPosts(ctx, t, children, shown, nil, c); err != nil {
 		o := retry(t, st.Cursor, "30s", err.Error(), c)
 		return &o
 	}

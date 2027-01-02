@@ -107,9 +107,10 @@ func (d *Downloader) Handle(ctx context.Context, rec *kgo.Record) error {
 		return err
 	}
 	switch status {
-	case "ready", "deleted", "expired":
+	case "ready", "deleted":
 		// Handed to the analysis service once already: a re-scrape does
-		// not download the same media again.
+		// not download the same media again. One that expired was never
+		// handed over: a later read brings an address that works.
 		metrics.MediaOutcome.WithLabelValues(kind, "skipped").Inc()
 		return nil
 	}

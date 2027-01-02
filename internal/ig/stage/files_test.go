@@ -59,6 +59,18 @@ func TestVideoOfOneVersionIsFetched(t *testing.T) {
 		}
 	}
 
+	// A list's picture of a reel is a still picture too; a photo's is always
+	// wanted.
+	for _, video := range []bool{true, false} {
+		ms := []*igv1.Media{parse.ListPicture("https://cdn.example/l.jpg", video, parse.MediaCtx{MediaPK: 1})}
+		if none, sd := fetched(ms, policyNone), fetched(ms, policySD); sd != "list" || (none == "") != video {
+			t.Errorf("a list's picture (video %v): %q under none, %q under sd", video, none, sd)
+		}
+	}
+	if m := parse.ListPicture("", false, parse.MediaCtx{MediaPK: 1}); m != nil {
+		t.Errorf("a picture the list doesn't show: %v", m)
+	}
+
 	// Two sizes: one of them, by the policy.
 	two := parse.Renditions(gjson.Parse(`{"pk":"1","media_type":2,"video_versions":[
 		{"url":"https://cdn.example/big.mp4","width":720},{"url":"https://cdn.example/small.mp4","width":480}]}`), parse.MediaCtx{})

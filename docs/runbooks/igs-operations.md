@@ -531,7 +531,7 @@ Since 30 December 2026 (the owner's decision) an account can be read **list firs
 
 **Switched on by two things together:** `ig.list_first.enabled: true`, and the account's option `list_first`. For such an account the re-reads of its posts and the 30-day check are off. Comparing lists for deleted posts goes on.
 
-1. **At the visit** a new post is stored with what the list says: text, hashtags, type, time by its ID (at most a day early). A reel has the counts of the reels tab. Its row in `posts` is `visible` with `status_reason` `list_only`. In `content.post.v1` it is a full event, so its text can be used at once: `published_at` with precision MINUTE, no counts (missing, never 0), `coverage` NOT_READ with reason `list_only`. A reel that only the reels tab shows comes without its text, so its event is partial until its page is read. A post is published this way once: no such event follows the page's. Its pictures come with the page.
+1. **At the visit** a new post is stored with what the list says: text, hashtags, type, time by its ID (at most a day early). A reel has the counts of the reels tab. Its row in `posts` is `visible` with `status_reason` `list_only`. In `content.post.v1` it is a full event, so its text can be used at once: `published_at` with precision MINUTE, no counts (missing, never 0), `coverage` NOT_READ with reason `list_only`. A reel that only the reels tab shows comes without its text, so its event is partial until its page is read. A post is published this way once: no such event follows the page's. Its pictures come with the page; with `pictures: true` the small one that the list shows comes at once.
 2. **What is owed** stands in the table `post_pages`, written before the post is published. A row closes only when its page is stored *and* its comments are read, or when the page says the post is gone or private. Its age, a restart, an ended job or a full queue close nothing.
 3. **Every minute** the scheduler hands out pages whose time has come, on the slowest lane, as jobs of kind `refresh`: hot accounts' first, then the newest posts. A page that wasn't read goes out again after 1, 2, 4 and so on up to 24 hours, for as long as it takes.
 4. **When the page is stored** the same row gets the exact time and its counts, `list_only` goes away, and the full event follows under the same ID. A consumer that keys posts by `published_at` must replace the earlier one.
@@ -545,6 +545,18 @@ Since 30 December 2026 (the owner's decision) an account can be read **list firs
 | `pages_per_hour` | 1000 | The most that is handed out in an hour |
 | `max_in_flight` | 300 | Handed out and not read yet |
 | `hold_resting_share` | 0.5 | Nothing is handed out while more of the exits rest |
+| `pictures` | false | The small picture that the list shows of a new post is fetched at once. See below |
+
+**The list's picture** (`pictures: true`, since 2 January 2027, and only with `ig.limits.include_media`): one more small file for each new post of a list-first account, straight from Instagram's file servers, so no request more to Instagram and nothing through the exits. It is a rendition of its own, `variant` `list`, with its own `media_id` and the `platform_media_id` of the page's picture of the post. A photo's and a carousel's has the role CONTENT, a video's or reel's THUMBNAIL. The page's pictures come with the page, as without it. Posts stored before it was switched on don't get one.
+
+To compare a carousel's list picture with the first one on its page, by Instagram's file name (reads only):
+
+```sql
+WITH l AS (SELECT media_pk, split_part(split_part(source_url, '?', 1), '/', -1) AS file FROM ig.media WHERE variant = 'list' AND kind = 'photo'),
+     f AS (SELECT parent_media_pk AS media_pk, array_agg(split_part(split_part(source_url, '?', 1), '/', -1)) AS files FROM ig.media
+            WHERE parent_media_pk IS NOT NULL AND position = 0 AND variant <> 'hd' AND discovered_at > now() - interval '3 days' GROUP BY 1)
+SELECT count(*) AS carousels_read, count(*) FILTER (WHERE l.file = ANY (f.files)) AS same_as_first FROM l JOIN f USING (media_pk);
+```
 
 **Switch it on**, after the setting is live. Each step prints numbers only, no names:
 

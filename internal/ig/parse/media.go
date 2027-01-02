@@ -136,6 +136,28 @@ func Renditions(m gjson.Result, mc MediaCtx) []*igv1.Media {
 	return out
 }
 
+// ListVariant is the rendition of a post's picture that a list shows.
+const ListVariant = "list"
+
+// ListPicture is the picture a list shows of a post, or nil without one: a
+// rendition of its own, small, and there before the post's page is read,
+// which brings the full ones (ig.list_first.pictures). Both have the post's pk
+// as their source, a carousel's too: its page gives it a picture of its own,
+// the same as its first child's. A video's is its still picture.
+func ListPicture(url string, video bool, mc MediaCtx) *igv1.Media {
+	if url == "" || mc.MediaPK == 0 {
+		return nil
+	}
+	pk, kind := strconv.FormatInt(mc.MediaPK, 10), commonv1.MediaKind_MEDIA_KIND_PHOTO
+	if video {
+		kind = commonv1.MediaKind_MEDIA_KIND_THUMBNAIL
+	}
+	return &igv1.Media{
+		MediaId: MediaID(pk, ListVariant), SourceMediaId: pk, Kind: kind, Variant: ListVariant, OwnerType: mc.OwnerType,
+		UserPk: mc.UserPK, MediaPk: mc.MediaPK, SourceUrl: url, SourceExpiresAt: walk.URLExpiry(url), AltText: mc.AltText, PostTakenAt: mc.PostTakenAt,
+	}
+}
+
 func strconvQuote(s string) string { return strconv.Quote(s) }
 
 // Post kinds, as stored and in the shared content contract: a highlight's
