@@ -487,7 +487,7 @@ func (e *Eraser) erase(ctx context.Context, tx pgx.Tx, x *Erasure, stats map[str
 		args      []any
 	}{
 		{"profile_snapshots", `DELETE FROM profile_snapshots WHERE user_pk = $1`, []any{pk}},
-		{"crawl_cursors", `DELETE FROM crawl_cursors WHERE scope_id = $1 AND scope_type IN ('profile_grid','profile_reels','profile_list')`, []any{pk}},
+		{"crawl_cursors", `DELETE FROM crawl_cursors WHERE scope_id = $1 AND scope_type IN ('profile_grid','profile_reels','profile_list','profile_gap')`, []any{pk}},
 		{"discovery_sources", `WITH d AS (DELETE FROM discovery_sources WHERE source_pk = $1 RETURNING username)
 			UPDATE discovery_candidates c SET sources = greatest(c.sources - 1, 0) FROM d WHERE c.username = d.username`, []any{pk}},
 		{"discovery_own_sources", `DELETE FROM discovery_sources WHERE username IN

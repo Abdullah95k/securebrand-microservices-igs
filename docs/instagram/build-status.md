@@ -607,3 +607,7 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - **Cost:** one small file a post, about 17,000 a day now. No request more to Instagram, and nothing through the 70 addresses.
     - **Also:** a file whose address ran out before its download was never tried again, even when a later read brought a fresh one. Now it is.
     - **Seen on the way:** the page of a carousel gives its first picture twice, once for the post and once as the first of the carousel, so it is fetched and read twice. Nothing is changed there yet.
+    - Merged in #180 (`2d940a1`).
+  - **Busy accounts on a day of big news (2 Jan).** The platform counted 13,210 posts between midnight and noon, three times the day before, and asked whether lists lose posts then. They don't: igs reads the list on until it meets a known post. Of 6,346 visits, 40 (18 accounts) had a first page with nothing known on it, the largest brought 154 posts, and no list broke off.
+    - **One gap is closed all the same.** When Instagram breaks a list off before a known post, the posts behind the break looked known to the next visits and waited for the weekly read. Now the visits of the next 24 hours read on to where posts were known before. Reels were never affected, as the reels tab shows them too.
+    - **For the platform:** no migration and no setting. `crawl_cursors` has a new scope, `profile_gap`; jobs count `grid_gaps` and `grid_gaps_closed`. It costs list reads only after such a break.

@@ -499,6 +499,12 @@ The list of posts has no time of publication, only the post's ID, which holds wh
 
 - Now a visit goes through the whole page it has and starts what is neither stored nor started before, back to 7 days before the newest known post. The list's next page is still read only while nothing on the page is known.
 - A job counts them as `posts_late`. A few a day are normal: about 1 in 20 reels and 1 in 40 other posts have an ID more than an hour early, and only those overtaken by another post of the same account count.
+- **A list that breaks off** (the login wall three times at the same place, or an error that a second exit confirms) before a known post leaves a gap: the posts behind the break are older than the newest known one by then. Since 2 January 2027 each visit of the next 24 hours reads on to where posts were known before, and after that the weekly read does. `crawl_cursors`, scope `profile_gap`, has one row an account: `state` `truncated` while it is open, `oldest_seen_at` how far back it reaches, `last_incremental_at` when it broke off. A job counts `grid_gaps` and `grid_gaps_closed`. Open ones (reads only):
+
+  ```sql
+  SELECT count(*), min(last_incremental_at) AS oldest FROM ig.crawl_cursors WHERE scope_type = 'profile_gap' AND state = 'truncated';
+  ```
+
 - `igs:started:<media id>` (6 days, in Valkey) notes every post the list starts, so one whose page shows nothing isn't tried again by every visit.
 
 ## Deleted posts

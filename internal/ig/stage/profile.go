@@ -771,9 +771,19 @@ func (s *ProfileStage) gridPage(ctx context.Context, t *igstaskv1.Task, id *sess
 	// ones though its time is older, and new ones can stand below it. The
 	// list goes on behind the page only while nothing on it is known, and
 	// once a week to compare it with the stored posts.
-	late, known := d.latePosts(ctx, t.JobId, res.Items, watermark)
+	// It also goes on, to where posts were known then, when the last visit's
+	// list broke off before a known one.
 	back, whole := s.gridBack(ctx, t, sc, st)
-	if known && !whole {
+	gap, open := s.gapBack(ctx, t, sc, st)
+	from := watermark.Add(-lateFor)
+	if open && gap.Before(from) {
+		from = gap
+	}
+	late, known := d.latePosts(ctx, t.JobId, res.Items, watermark, from)
+	if known {
+		st.Extra["grid_known"] = "1"
+	}
+	if !whole && (known && !open || open && behind(res.Items, gap)) {
 		stop = "watermark"
 	}
 	for _, it := range res.Items {
@@ -900,6 +910,7 @@ func (s *ProfileStage) endGrid(ctx context.Context, t *igstaskv1.Task, sc *igsta
 	}
 	// A full run reads the whole list too, unless it was asked for less.
 	_, whole := s.gridBack(ctx, t, sc, st)
+	s.gapEnd(ctx, t, sc, st, c, why, !newest.IsZero(), whole)
 	if whole || (t.Mode == commonv1.CrawlMode_CRAWL_MODE_FULL && t.Limits.GetMaxAgeSeconds() >= int64(s.D.Cfg.IG.Limits.MaxAgeDays)*86400) {
 		read := why == "end" || why == "age"
 		if err := s.D.saveListPass(ctx, sc.UserPk, read, why); err != nil {
