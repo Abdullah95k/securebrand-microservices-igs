@@ -49,7 +49,7 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 	if sc.Permalink == "" {
 		sc.Permalink = permalink(d.base(), sc.Shortcode, "")
 	}
-	id, err := d.identity(ctx, "post", t.Stalls)
+	id, err := d.identity(ctx, t, "post")
 	if err != nil {
 		return noIdentity(t, t.Cursor, err, c)
 	}

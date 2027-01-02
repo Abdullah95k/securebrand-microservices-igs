@@ -113,10 +113,6 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 	if err != nil {
 		return nil, err
 	}
-	proxies, err := proxy.New(g.Proxy)
-	if err != nil {
-		return nil, err
-	}
 	// crawler.stages names the copied Facebook crawler's stages; igs's
 	// binary takes its own with --stages.
 	var stages []string
@@ -128,6 +124,16 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 	if len(stages) == 0 {
 		stages = DefaultStages
 	}
+	// The shared addresses (ig.shared): a file that can't be used keeps
+	// them out and is reported; the regular ones go on without them.
+	var sharedList []string
+	if slices.Contains(stages, "profile") || slices.Contains(stages, "post") {
+		sharedList = ReadShared(cfg)
+	}
+	proxies, err := proxy.New(g.Proxy.WithShared(sharedList))
+	if err != nil {
+		return nil, err
+	}
 	slots := cfg.Crawler.Slots
 	if slots <= 0 {
 		for _, v := range cfg.Crawler.Lanes {
@@ -138,7 +144,7 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 		BaseURL: g.BaseURL, Profile: g.FingerprintProfile, Profiles: g.FingerprintProfiles, Timeout: g.RequestTimeout,
 		IdentityRPS: g.IdentityRPS, IdentityBurst: g.IdentityBurst,
 		MaxRequestsMin: g.IdentityMaxRequestsMin, MaxRequestsMax: g.IdentityMaxRequestsMax,
-		MaxPerTier: max(16, slots*len(stages)*13/10),
+		MaxPerTier: max(16, slots*len(stages)*13/10, 2*len(sharedList)*len(stages)),
 		ExitRPS:    g.ExitRPS, ExitPacer: ratelimit.NewRedis(rdb),
 		Shares: map[string]float64{session.ShareDiscovery: g.Discovery.ExitShare},
 		Rest:   map[detect.Class]time.Duration{detect.RateLimited: g.RateLimitRest, detect.Checkpoint: g.CheckpointRest},
@@ -218,6 +224,7 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 		gql.Ceiling = ceil
 		c.Components = append(c.Components, ceil.Run)
 	}
+	sharedGate := c.share(cfg, rdb, len(sharedList))
 	// The budget pauses backfill (p2) by taking its shared slots away;
 	// tasks already running finish.
 	var scheds []*lanes.Scheduler
@@ -287,6 +294,19 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 			cons, err := kafka.NewConsumer(kafka.ConsumerConfig{
 				ClientConfig: kcfg, Group: topics.CrawlerGroup(s, lane), Topics: []string{topic},
 				MaxInflight: n, MaxInflightPerPartition: cfg.Crawler.MaxInflightPerPartition, DrainTimeout: drain, Slots: shared,
+			}, worker.Handle)
+			if err != nil {
+				return nil, err
+			}
+			c.Components = append(c.Components, cons.Run)
+		}
+		if sharedGate != nil {
+			// The shared addresses' own places, one for each: they take none
+			// of the regular lanes', and the regular lanes none of theirs.
+			topic, _ := topics.TaskTopic(kind, igstaskv1.Lane_LANE_SHARED)
+			cons, err := kafka.NewConsumer(kafka.ConsumerConfig{
+				ClientConfig: kcfg, Group: topics.CrawlerGroup(s, igstaskv1.Lane_LANE_SHARED), Topics: []string{topic},
+				MaxInflight: len(sharedList), MaxInflightPerPartition: cfg.Crawler.MaxInflightPerPartition, DrainTimeout: drain, Slots: sharedGate,
 			}, worker.Handle)
 			if err != nil {
 				return nil, err

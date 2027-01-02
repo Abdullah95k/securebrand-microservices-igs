@@ -147,17 +147,26 @@ func (p *Pool) Base() *url.URL { return p.base }
 // identity on the least used exit, then a new one on any exit. It returns
 // proxy.ErrTierOpen when every exit of the tier cools down.
 func (p *Pool) Acquire(ctx context.Context, tier string) (*Identity, error) {
-	return p.acquire(ctx, tier, "")
+	return p.acquire(ctx, tier, func(string) bool { return false })
 }
 
 // AcquireElsewhere is Acquire on any exit but avoid (an Endpoint.Exit):
 // the failover of a task whose identity was just blocked there. It returns
 // proxy.ErrNoFreeExit when no other exit of the tier is usable.
 func (p *Pool) AcquireElsewhere(ctx context.Context, tier, avoid string) (*Identity, error) {
-	return p.acquire(ctx, tier, avoid)
+	return p.acquire(ctx, tier, func(x string) bool { return avoid != "" && x == avoid })
 }
 
-func (p *Pool) acquire(ctx context.Context, tier, avoid string) (*Identity, error) {
+// AcquireAt is Acquire on exit alone: for a task that waited for the end of
+// its rest and goes on there. It returns proxy.ErrTierOpen or
+// proxy.ErrNoFreeExit while the exit rests, or while another identity
+// probes it after a rest.
+func (p *Pool) AcquireAt(ctx context.Context, tier, exit string) (*Identity, error) {
+	return p.acquire(ctx, tier, func(x string) bool { return x != exit })
+}
+
+// acquire is Acquire on the exits for which skip is false.
+func (p *Pool) acquire(ctx context.Context, tier string, skip func(exit string) bool) (*Identity, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.gaugesLocked(tier)
@@ -185,7 +194,7 @@ func (p *Pool) acquire(ctx context.Context, tier, avoid string) (*Identity, erro
 				continue
 			}
 			x := id.Endpoint.Exit()
-			if id.coolingDown() || (avoid != "" && x == avoid) {
+			if id.coolingDown() || skip(x) {
 				continue
 			}
 			load := 0
@@ -217,13 +226,13 @@ func (p *Pool) acquire(ctx context.Context, tier, avoid string) (*Identity, erro
 			}
 			id, err := p.createLocked(tier, func(ep proxy.Endpoint) bool {
 				x := ep.Exit()
-				return x != "" && (x == avoid || busy[x])
+				return skip(x) || (x != "" && busy[x])
 			})
 			if errors.Is(err, proxy.ErrNoFreeExit) {
 				if best >= 0 {
 					return take(best), nil
 				}
-				id, err = p.createLocked(tier, func(ep proxy.Endpoint) bool { return avoid != "" && ep.Exit() == avoid })
+				id, err = p.createLocked(tier, func(ep proxy.Endpoint) bool { return skip(ep.Exit()) })
 			}
 			if err != nil {
 				shortfall(tier, err)

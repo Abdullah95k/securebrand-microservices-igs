@@ -23,6 +23,9 @@ enum Lane {
   LANE_P1 = 2;
   // Backfill.
   LANE_P2 = 3;
+  // Work of the shared addresses (ig.shared): name checks and first reads
+  // that go out through them alone.
+  LANE_SHARED = 4;
 }
 
 enum Kind {
@@ -130,6 +133,20 @@ message MediaScope {
   securebrand.ig.v1.Media media = 1;
 }
 
+// Hold is what a refusal left to a task of LANE_SHARED: it waits for the end
+// of the rest and goes on through the same address. A second refusal ends
+// it: what it read is left to the next visit.
+message Hold {
+  // How often the task's stream was refused.
+  uint32 refusals = 1;
+  // The address that refused it, by name (shared#3), until it answered.
+  string exit = 2;
+  // Not before this.
+  google.protobuf.Timestamp until = 3;
+  // When the address refused it.
+  google.protobuf.Timestamp since = 4;
+}
+
 // Task is the envelope on every igs.task.* topic.
 message Task {
   // Deterministic: sha256(job|kind|scope|mode|lineage|seq).
@@ -157,6 +174,8 @@ message Task {
   // Items (comments) the stream's earlier segments saw, so a per-stream
   // limit such as max_comments_per_post holds across continuations.
   int64 items_seen = 20;
+  // Set on LANE_SHARED once an address refused the stream.
+  Hold hold = 21;
   // fbs's page, post, thread and media scopes, affinity and not_before.
   reserved 10 to 14, 16;
 }

@@ -83,28 +83,34 @@ func (v *Vetter) scheduleBehind(ctx context.Context) (bool, error) {
 
 // RestingTier returns a static proxy tier with more than share of its exits
 // resting at now, or "". Gateway tiers are left out: their exits are
-// sessions, with no fixed number.
+// sessions, with no fixed number. So are the shared addresses (ig.shared),
+// which aren't among the config's tiers: they rest for themselves.
 func RestingTier(cfg *config.Config, share float64, rests map[string]time.Time, now time.Time) string {
 	for _, t := range cfg.IG.Proxy.Tiers {
 		if t.Kind != "static_list" || len(t.Endpoints) == 0 {
 			continue
 		}
-		resting := 0
-		for exit, until := range rests {
-			tier, n, ok := strings.Cut(exit, "#")
-			if !ok || tier != t.Name || !until.After(now) {
-				continue
-			}
-			// Static exits are tier#<1..n> (proxy.Endpoint.Exit).
-			if i, err := strconv.Atoi(n); err == nil && i >= 1 && i <= len(t.Endpoints) {
-				resting++
-			}
-		}
-		if float64(resting) > share*float64(len(t.Endpoints)) {
+		if float64(restingIn(t.Name, len(t.Endpoints), rests, now)) > share*float64(len(t.Endpoints)) {
 			return t.Name
 		}
 	}
 	return ""
+}
+
+// restingIn counts the exits of a static tier of size that rest at now.
+func restingIn(tier string, size int, rests map[string]time.Time, now time.Time) int {
+	resting := 0
+	for exit, until := range rests {
+		name, n, ok := strings.Cut(exit, "#")
+		if !ok || name != tier || !until.After(now) {
+			continue
+		}
+		// Static exits are tier#<1..n> (proxy.Endpoint.Exit).
+		if i, err := strconv.Atoi(n); err == nil && i >= 1 && i <= size {
+			resting++
+		}
+	}
+	return resting
 }
 
 // setHeld records the hold reason ("" when vets may start) in

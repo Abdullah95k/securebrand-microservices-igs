@@ -2,6 +2,7 @@
 {{- range $name, $c := .Values.components }}
 {{- if $c.enabled }}
 {{- $pod := dict "root" $root "proxies" ($c.proxies | default "") }}
+{{- $shared := and $root.Values.sharedAddresses.existingSecret (has $name (list "scheduler" "crawler-profile" "crawler-post")) }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -54,6 +55,10 @@ spec:
             - name: IGS_IG__BROWSER__REMOTE
               value: "http://127.0.0.1:{{ $root.Values.browserContainer.port }}"
             {{- end }}
+            {{- if $root.Values.sharedAddresses.existingSecret }}
+            - name: IGS_IG__SHARED__FILE
+              value: /etc/igs-shared/proxies.yaml
+            {{- end }}
             {{- if and (eq $name "scheduler") $root.Values.keywordList.secretName }}
             - name: IGS_IG__DISCOVERY__KEYWORD_FILE
               value: /etc/igs-keywords/keywords.tsv
@@ -87,6 +92,11 @@ spec:
             # The owner's keyword list (D-027), for the scheduler alone.
             - name: keyword-list
               mountPath: /etc/igs-keywords
+              readOnly: true
+            {{- end }}
+            {{- if $shared }}
+            - name: shared-addresses
+              mountPath: /etc/igs-shared
               readOnly: true
             {{- end }}
         {{- if $sidecar }}
@@ -123,6 +133,16 @@ spec:
             items:
               - key: {{ required "keywordList.key" $root.Values.keywordList.key }}
                 path: keywords.tsv
+        {{- end }}
+        {{- if $shared }}
+        # The shared addresses (ig.shared), for those that use or judge them.
+        - name: shared-addresses
+          secret:
+            secretName: {{ $root.Values.sharedAddresses.existingSecret }}
+            optional: true
+            items:
+              - key: {{ required "sharedAddresses.key" $root.Values.sharedAddresses.key }}
+                path: proxies.yaml
         {{- end }}
         {{- if $sidecar }}
         - name: chromium-tmp

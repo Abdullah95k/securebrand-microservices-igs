@@ -101,6 +101,15 @@ secretEnv:
 secretFiles:
   existingSecret: igs-proxies
   key: proxies.yaml
+# The second group of proxy addresses (ig.shared): an existing Secret with one
+# proxy URL a line under key. Set, every component gets ig.shared.file, and
+# crawler-profile, crawler-post and the scheduler mount it, as optional: they
+# start without it, report it (IgsIgSharedStopped) and use the regular
+# proxies alone. What goes through the addresses is config.ig.shared.work
+# (empty: nothing). The pods read it when they start.
+sharedAddresses:
+  existingSecret: ""
+  key: proxies.yaml
 # Existing Secret with certificate files (CA, client certificate and key)
 # for config.kafka.tls / config.redis.tls, mounted at mountPath: point
 # ca_file, cert_file and key_file at e.g. /etc/igs-tls/ca.pem.

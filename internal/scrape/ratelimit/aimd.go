@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
@@ -255,13 +256,22 @@ type Controller struct {
 	start int
 	now   func() time.Time
 	last  time.Time // last window processed
+	// Gauges the windows are shown in; the fleet's unless set (SetGauges).
+	ceiling, rps, blocks prometheus.Gauge
+}
+
+// SetGauges shows this controller's windows in gauges of their own: for a
+// group of addresses with a ceiling of its own.
+func (c *Controller) SetGauges(ceiling, rps, blocks prometheus.Gauge) {
+	c.ceiling, c.rps, c.blocks = ceiling, rps, blocks
 }
 
 // NewController returns a controller that starts the ceiling at start. The
 // configured start is always allowed, even above cfg.MaxRPS.
 func NewController(rdb *redis.Client, ns string, cfg config.AIMD, start int) *Controller {
 	cfg.MaxRPS = max(cfg.MaxRPS, start)
-	return &Controller{rdb: rdb, ns: ns, cfg: cfg, start: start, now: time.Now}
+	return &Controller{rdb: rdb, ns: ns, cfg: cfg, start: start, now: time.Now,
+		ceiling: metrics.AIMDCeiling, rps: metrics.FleetRPS, blocks: metrics.FleetBlockRate}
 }
 
 // Tick processes the latest finished window, once.
@@ -286,9 +296,9 @@ func (c *Controller) Tick(ctx context.Context) error {
 		return err
 	}
 	d := Decide(c.cfg, cur, total, blocked, Window)
-	metrics.FleetRPS.Set(float64(total) / Window.Seconds())
-	metrics.FleetBlockRate.Set(d.BlockRate)
-	metrics.AIMDCeiling.Set(float64(d.To))
+	c.rps.Set(float64(total) / Window.Seconds())
+	c.blocks.Set(d.BlockRate)
+	c.ceiling.Set(float64(d.To))
 	if d.To != d.From || missing {
 		if err := c.rdb.Set(ctx, ceilingKey(c.ns), d.To, 0).Err(); err != nil {
 			return err

@@ -82,6 +82,28 @@ def check_production(helm):
     return errs
 
 
+def check_shared(helm):
+    """The shared addresses' Secret (sharedAddresses) is mounted, as optional,
+    by the two crawlers and the scheduler only; every component knows that
+    there is one. Without the value nothing names it."""
+    errs = []
+    values = os.path.join(CHART, "values-production.yaml")
+    out = subprocess.run([helm, "template", "igs", CHART, "-n", "igs", "-f", values, "--set", "sharedAddresses.existingSecret=proxies-shared"],
+                         check=True, capture_output=True, text=True).stdout
+    for kind, name, spec in pods([d for d in yaml.safe_load_all(out) if d]):
+        want = True if kind == "Deployment" and name in {"scheduler", "crawler-profile", "crawler-post"} else None
+        if secrets_named(spec).get("proxies-shared") is not want:
+            errs.append(f"shared addresses {kind} {name}: {secrets_named(spec)}, want the Secret "
+                        + ("mounted as optional" if want else "not named"))
+        known = any(e["name"] == "IGS_IG__SHARED__FILE" for e in spec["containers"][0].get("env", []))
+        if kind == "Deployment" and not known:
+            errs.append(f"shared addresses {name}: doesn't know of the file")
+    for kind, name, spec in pods(render(helm, "igs", values)):
+        if "igs-shared" in str(spec) or "IGS_IG__SHARED__FILE" in str(spec):
+            errs.append(f"shared addresses {kind} {name}: named without sharedAddresses.existingSecret")
+    return errs
+
+
 def check_soak(helm):
     errs = []
     created = set()
@@ -130,7 +152,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--helm", default="helm")
     a = ap.parse_args()
-    errs = check_production(a.helm) + check_soak(a.helm) + check_credentials(a.helm)
+    errs = check_production(a.helm) + check_shared(a.helm) + check_soak(a.helm) + check_credentials(a.helm)
     for e in errs:
         print(e, file=sys.stderr)
     if errs:

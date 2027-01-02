@@ -60,7 +60,15 @@ type Deps struct {
 	// PageLoads counts page loads per exit and day fleet-wide, for
 	// ig.exit_page_loads_per_day; nil when the limit is off.
 	PageLoads PageLoadCounter
-	Now       func() time.Time
+	// SharedPace holds the shared addresses' page loads to their own number
+	// an hour (ig.shared.pages_per_hour); nil without them.
+	SharedPace Pacer
+	Now        func() time.Time
+}
+
+// Pacer waits for a fleet-wide rate (ratelimit.Redis).
+type Pacer interface {
+	WaitRate(ctx context.Context, key string, perSecond float64) error
 }
 
 // PageLoadCounter counts a page load on an exit on now's UTC day and
@@ -107,6 +115,9 @@ type Outcome struct {
 	// Elsewhere: a Retry that asks another exit for the same page, at once
 	// when one is free.
 	Elsewhere bool
+	// Unsent: a blocked Retry whose request never went out, as its exit
+	// rested meanwhile.
+	Unsent bool
 	// FollowUps are new streams to start once this task released its lease.
 	FollowUps []*igstaskv1.Task
 }
@@ -122,12 +133,15 @@ type Stage interface {
 	Run(ctx context.Context, t *igstaskv1.Task) Outcome
 }
 
-// identity acquires an identity for a query class, escalating tiers on
-// retries that made no progress (cheapest first) and skipping tiers whose
-// exits all cool down.
-func (d *Deps) identity(ctx context.Context, class string, stalls uint32) (*session.Identity, error) {
+// identity acquires an identity for t's queries of a class, escalating tiers
+// on retries that made no progress (cheapest first) and skipping tiers whose
+// exits all cool down. A task of the shared addresses gets one of those.
+func (d *Deps) identity(ctx context.Context, t *igstaskv1.Task, class string) (*session.Identity, error) {
+	if onShared(t) {
+		return d.sharedIdentity(ctx, t)
+	}
 	tiers := d.Proxies.TiersFor(class)
-	from := min(int(stalls), len(tiers)-1)
+	from := min(int(t.Stalls), len(tiers)-1)
 	tier := tiers[from]
 	for _, t := range tiers[from:] {
 		if d.Proxies.Available(t) {
@@ -149,7 +163,11 @@ func noIdentity(t *igstaskv1.Task, cursor string, err error, c map[string]int64)
 		o.Park = true
 		return o
 	}
-	return retry(t, cursor, "30s", "no identity: "+err.Error(), c)
+	o := retry(t, cursor, "30s", "no identity: "+err.Error(), c)
+	// A shared address that one visitor tries after its rest, before others
+	// follow: no failure of the task either.
+	o.Park = onShared(t) && errors.Is(err, proxy.ErrNoFreeExit)
+	return o
 }
 
 // failover replaces *id, just blocked as o says, with an identity on
@@ -159,9 +177,14 @@ func noIdentity(t *igstaskv1.Task, cursor string, err error, c map[string]int64)
 // limits per IP); a login wall retired the identity alone. It returns
 // false, leaving *id as it was, when o is no block, the hops are used up,
 // or no other exit is free; the caller then returns o. The new identity
-// may need bootstrapping.
+// may need bootstrapping. A task of the shared addresses never moves:
+// failover notes the refusal, and the worker has it wait (sharedOutcome).
 func (d *Deps) failover(ctx context.Context, stage string, id **session.Identity, o Outcome, hops *int) bool {
 	if o.Result != Retry || !o.Class.Blocking() {
+		return false
+	}
+	if (*id).Endpoint.Tier == config.SharedTier {
+		d.refused(*id, o)
 		return false
 	}
 	return d.elsewhere(ctx, stage, id, o.Class.String(), o.Counters, hops)
@@ -195,15 +218,19 @@ func (d *Deps) elsewhere(ctx context.Context, stage string, id **session.Identit
 }
 
 // observeLoad reports a page load to the traffic budget and AIMD.
-func (d *Deps) observeLoad(pl *session.PageLoad, err error, lane igstaskv1.Lane) {
-	if d.GQL == nil || d.GQL.Outcomes == nil {
+func (d *Deps) observeLoad(id *session.Identity, pl *session.PageLoad, err error, lane igstaskv1.Lane) {
+	if d.GQL == nil {
+		return
+	}
+	to := d.GQL.OutcomesOf(id.Endpoint.Tier)
+	if to == nil {
 		return
 	}
 	switch {
 	case pl != nil:
-		d.GQL.Outcomes.Observe(pl.Class, topics.LaneName(lane), pl.Bytes)
+		to.Observe(pl.Class, topics.LaneName(lane), pl.Bytes)
 	case err != nil:
-		d.GQL.Outcomes.Observe(detect.Transport, topics.LaneName(lane), 0)
+		to.Observe(detect.Transport, topics.LaneName(lane), 0)
 	}
 }
 
@@ -218,8 +245,13 @@ var refusedPages = rate.Sometimes{First: 3, Interval: 5 * time.Minute}
 // waste requests.
 func (d *Deps) load(ctx context.Context, id *session.Identity, url string, lane igstaskv1.Lane) (*session.PageLoad, error) {
 	fresh := !id.Bootstrapped()
+	if id.Endpoint.Tier == config.SharedTier && d.SharedPace != nil {
+		if err := d.SharedPace.WaitRate(ctx, "shared:pages", float64(d.Cfg.IG.Shared.PagesPerHour)/3600); err != nil {
+			return nil, err
+		}
+	}
 	pl, err := d.Loader.Load(ctx, id, url)
-	d.observeLoad(pl, err, lane)
+	d.observeLoad(id, pl, err, lane)
 	if pl != nil && pl.Status > 0 {
 		d.countPageLoad(ctx, id)
 	}
@@ -302,7 +334,7 @@ func classOutcome(t *igstaskv1.Task, cls detect.Class, reason, cursor string, c 
 		delay = "5m"
 	}
 	o := retry(t, cursor, delay, cls.String()+": "+reason, c)
-	o.Class = cls
+	o.Class, o.Unsent = cls, cls.Blocking() && reason == session.ErrExitResting.Error()
 	return o
 }
 

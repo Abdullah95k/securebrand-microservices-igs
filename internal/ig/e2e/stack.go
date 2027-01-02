@@ -13,7 +13,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -113,6 +115,9 @@ type Options struct {
 	// to fakeig, naming their exit (fakeig.ExitHeader) for its per-exit
 	// faults.
 	Exits int
+	// Shared, when set, adds that many shared addresses (ig.shared;
+	// igtest.SharedName). Their keeper's word is the test's to give.
+	Shared int
 	// RawCapture keeps every raw response in the raw bucket
 	// (ig.capture_raw: all), as production does.
 	RawCapture bool
@@ -155,6 +160,18 @@ func Start(t *testing.T, o Options) *Stack {
 		cfg.IG.ExitRPS = 200
 		cfg.IG.RateLimitRest, cfg.IG.CheckpointRest, cfg.IG.PageWallRest = time.Second, 2*time.Second, 2*time.Second
 		cfg.IG.Proxy.Breaker.Cooldown, cfg.IG.Proxy.Breaker.MaxCooldown = time.Second, 4*time.Second
+	}
+	if o.Shared > 0 {
+		var lines []string
+		for i := 1; i <= o.Shared; i++ {
+			lines = append(lines, "http://"+igtest.SharedName(i))
+		}
+		cfg.IG.Shared.File = filepath.Join(t.TempDir(), "proxies.yaml")
+		if err := os.WriteFile(cfg.IG.Shared.File, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg.IG.Shared.First, cfg.IG.Shared.PagesPerHour = o.Shared, 360000
+		cfg.IG.ExitRestSync = 100 * time.Millisecond
 	}
 	if o.Config != nil {
 		o.Config(cfg)

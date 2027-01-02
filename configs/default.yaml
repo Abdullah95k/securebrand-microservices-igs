@@ -503,6 +503,20 @@ ig:
     # the variant "list"; the page's own come with the page all the same
     # (owner, 2 Jan 2027). One more small file a post, and no request more.
     pictures: false
+  # A second group of proxy addresses (owner, 2 Jan 2027, D-233), which
+  # other customers use too. It takes only the work named here, through its
+  # own queues, and nothing crosses over: its work waits while it rests, and
+  # no regular address takes over. Refused, a task waits for the end of the
+  # rest and goes on through the same address; a second refusal leaves it to
+  # the next visit. Every address keeps the regular pace (exit_rps,
+  # exit_page_loads_per_day). The stop rules are in docs/runbooks/
+  # igs-operations.md, "Shared addresses". Hot accounts never go there.
+  shared:
+    file: ""                     # one proxy URL a line, from a Secret; empty: no second group
+    first: 10                    # only the first so many addresses are used
+    work: []                     # discovery, first_read, light (light has no effect yet)
+    pages_per_hour: 190          # the group's page loads: today's pace of 10 addresses
+    beside: false                # true: every second check and first read stays with the regular addresses (the day of the comparison)
   schedule:
     interval: 3h                 # D2: newest posts every 3 hours
     profile_refresh: 24h         # the profile itself daily

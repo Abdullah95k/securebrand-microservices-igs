@@ -18,8 +18,13 @@ groups:
       # block, and an empty numerator would leave the ratio absent, not 0.
       - record: igs:ig_block_ratio:rate5m
         expr: |
-          (sum(rate(igs_ig_requests_total{class=~"rate_limited|login_wall|checkpoint"}[5m])) or vector(0))
-            / clamp_min(sum(rate(igs_ig_requests_total{class!="transport"}[5m])), 1e-9)
+          (sum(rate(igs_ig_requests_total{class=~"rate_limited|login_wall|checkpoint",tier!="shared"}[5m])) or vector(0))
+            / clamp_min(sum(rate(igs_ig_requests_total{class!="transport",tier!="shared"}[5m])), 1e-9)
+      # The shared addresses (ig.shared) count by themselves, here and below.
+      - record: igs:ig_shared_block_ratio:rate5m
+        expr: |
+          (sum(rate(igs_ig_requests_total{class=~"rate_limited|login_wall|checkpoint",tier="shared"}[5m])) or vector(0))
+            / clamp_min(sum(rate(igs_ig_requests_total{class!="transport",tier="shared"}[5m])), 1e-9)
       - record: igs:ig_parse_drift_ratio:rate15m
         expr: |
           sum by (query) (rate(igs_parse_total{outcome="drift"}[15m]))
@@ -80,8 +85,8 @@ groups:
         # Tasks, not requests: igs-registry-sync's own requests every 30m
         # would otherwise keep resetting the for timer.
         expr: |
-          sum(rate(igs_tasks_total{stage=~"profile|post"}[10m])) == 0
-            and sum(igs:ig_leader:kafka_consumer_lag{group=~"igs-ig-crawler-.*"}) > 0
+          sum(rate(igs_tasks_total{stage=~"profile|post",lane!="shared"}[10m])) == 0
+            and sum(igs:ig_leader:kafka_consumer_lag{group=~"igs-ig-crawler-.*",group!~".*-shared"}) > 0
         for: 15m
         labels: {severity: critical}
         annotations:
@@ -103,7 +108,7 @@ groups:
             igs-registry-sync to promote a replacement, or a parser fix.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#registry-stale-doc_id-rotated
       - alert: IgsIgProxyBucketOpen
-        expr: max by (name) (igs_breaker_state{name=~"proxy:.*"}) == 2
+        expr: max by (name) (igs_breaker_state{name=~"proxy:.*",name!~"proxy:shared/.*"}) == 2
         for: 30m
         labels: {severity: warning}
         annotations:
@@ -116,8 +121,8 @@ groups:
         # Exits rest after a rate limit, a checkpoint or a login page for
         # fresh visitors; with most of them resting the crawl slows to the rest.
         expr: |
-          sum by (tier) (max by (pod, tier) (igs_exits_resting))
-            / clamp_min(sum by (tier) (max by (pod, tier) (igs_exits)), 1) > 0.5
+          sum by (tier) (max by (pod, tier) (igs_exits_resting{tier!="shared"}))
+            / clamp_min(sum by (tier) (max by (pod, tier) (igs_exits{tier!="shared"})), 1) > 0.5
         for: 15m
         labels: {severity: warning}
         annotations:
@@ -132,7 +137,7 @@ groups:
         # Tasks get no identity: every exit of the tier cools down, or a
         # pod is at its identity cap (REQ-008 fix 7).
         expr: |
-          sum by (tier) (rate(igs_identity_shortfall_total{reason=~"exits_cooling|at_cap"}[10m])) > 0
+          sum by (tier) (rate(igs_identity_shortfall_total{reason=~"exits_cooling|at_cap",tier!="shared"}[10m])) > 0
         for: 15m
         labels: {severity: warning}
         annotations:
@@ -143,6 +148,30 @@ groups:
             (they wait). Check igs_identities by state and
             igs_identity_shortfall_total by reason.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#identity-pool
+      - alert: IgsIgSharedRefusals
+        expr: igs:ig_shared_block_ratio:rate5m > 0.10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the responses to the shared addresses are blocks"
+          description: >-
+            Instagram refuses more than a tenth of what goes out through the
+            shared addresses (ig.shared). Their stop rules take out the
+            addresses concerned, or the whole group; the regular addresses
+            aren't affected. igsctl shared status says which.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#shared-addresses
+      - alert: IgsIgSharedStopped
+        expr: max by (reason) (igs_shared_stopped{reason!="manual"}) == 1
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "The shared addresses are not used: {{ $labels.reason }}"
+          description: >-
+            Their stop rules stopped the whole group (refusals, addresses),
+            or the file with the addresses is missing or wrong (file). Their
+            work waits; the regular addresses go on. The first stop in a week
+            ends by itself after six hours, the second needs igsctl shared on.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#shared-addresses
       - alert: IgsIgValkeyUnavailable
         # The fleet-wide rate limit fails closed (REQ-008 fix 4): while
         # Valkey does not answer, crawlers hold every request.
@@ -173,7 +202,7 @@ groups:
             without their object, each object logged by the crawler.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#raw-responses-not-kept
       - alert: IgsIgTasksParked
-        expr: sum(rate(igs_tasks_total{outcome="parked"}[10m])) > 0
+        expr: sum(rate(igs_tasks_total{outcome="parked",lane!="shared"}[10m])) > 0
         for: 15m
         labels: {severity: critical}
         annotations:
@@ -200,9 +229,9 @@ groups:
         # Identities retire after 500 to 750 requests by design; retiring on
         # blocks instead means the pool is burning out.
         expr: |
-          sum(rate(igs_identity_retired_total{reason=~"checkpoint|login_wall|blocked|breaker"}[30m]))
-            / clamp_min(sum(rate(igs_identity_retired_total[30m])), 1e-9) > 0.5
-          and sum(increase(igs_identity_retired_total[30m])) > 20
+          sum(rate(igs_identity_retired_total{reason=~"checkpoint|login_wall|blocked|breaker",tier!="shared"}[30m]))
+            / clamp_min(sum(rate(igs_identity_retired_total{tier!="shared"}[30m])), 1e-9) > 0.5
+          and sum(increase(igs_identity_retired_total{tier!="shared"}[30m])) > 20
         for: 30m
         labels: {severity: warning}
         annotations:
@@ -457,7 +486,7 @@ groups:
         expr: |
           igs:ig_leader:hot_profiles_late / igs:ig_leader:hot_profiles_scheduled > 0.10
             and (igs:ig_leader:hot_profiles_late >= 2 or igs:ig_leader:hot_profiles_late == igs:ig_leader:hot_profiles_scheduled)
-            and on () sum(rate(igs_tasks_total{stage=~"profile|post"}[30m])) > 0
+            and on () sum(rate(igs_tasks_total{stage=~"profile|post",lane!="shared"}[30m])) > 0
         for: 30m
         labels: {severity: warning}
         annotations:

@@ -119,7 +119,7 @@ The fleet therefore reads at most exits × `ig.exit_rps`: 2.5 requests a second 
 - Instagram's limit counts only requests to Instagram, so igs's pacing stays right.
 - Meta may judge an IP by its Facebook and Instagram traffic together. A run of Facebook blocks on an IP can show up in igs as page walls or checkpoints on that exit; igs then rests it like any other.
 
-**In-task failover.** When a request is blocked (rate limit, checkpoint, login wall), the task takes an identity on another exit, bootstraps it if new, and carries on from the same page. It does this up to `ig.block_hops` (2) times a run before it waits for a retry. A login wall at the same grid or comment cursor on three fresh identities still ends that stream as truncated (U1), whether the three came in one run or across retries.
+**In-task failover.** When a request is blocked (rate limit, checkpoint, login wall), the task takes an identity on another exit, bootstraps it if new, and carries on from the same page. It does this up to `ig.block_hops` (2) times a run before it waits for a retry (the [shared addresses](#shared-addresses) never move a task). A login wall at the same grid or comment cursor on three fresh identities still ends that stream as truncated (U1), whether the three came in one run or across retries.
 
 **Retries.** A task that could not finish goes to a retry topic with its checkpoint:
 - The first retry without progress waits 30 s; later ones wait 5 min. Each delay gets up to 25% added, so tasks blocked together do not return together.
@@ -613,6 +613,71 @@ The leader scheduler alone sets them, and a former leader keeps its last values:
 kubectl -n igs exec -i deploy/igs-api -- igsctl profiles list-first --off --file - < accounts.txt
 ```
 
+## Shared addresses
+
+Since 2 January 2027 (the owner's decision, D-233) igs can use a **second group of proxy addresses**: 100 that other customers use too. They are named `shared#1` to `shared#100`, by their line in the Secret's file. Everything is off until the Secret is named and work is given to them.
+
+**Nothing crosses over, in either direction.** Their work has queues of its own (`igs.task.profile.shared`, `igs.task.post.shared`) and waits there while the addresses rest or are stopped. The regular addresses never take it over, and never send their own work there. Hot (clients') accounts are never read through them.
+
+| Setting (`ig.shared`) | Default | Meaning |
+|---|---|---|
+| `file` | empty | One proxy URL a line (`http://user:password@host:port`). The chart sets it when `sharedAddresses.existingSecret` names the Secret. Empty: no second group |
+| `first` | 10 | Only the first so many lines are used |
+| `work` | none | `discovery` (checks of new names, and hashtag and place pages), `first_read` (a new account's first read), `light` (no effect yet) |
+| `pages_per_hour` | 190 | The group's page loads in an hour, and the most checks it starts |
+| `beside` | false | Every second check and first read stays with the regular addresses, so that both groups do the same work side by side: for the day on which they are compared |
+
+- An address keeps the regular pace: `ig.exit_rps` and `ig.exit_page_loads_per_day`.
+- The group has its own ceiling for all requests (AIMD, from `ig.global_rps` with the rules of `ig.aimd`), its own places on the crawlers (one for each address and stage), and its own query breakers: an answer that only these addresses get wrong doesn't stop the question for the others.
+- A late schedule and resting regular addresses don't hold its checks, and `ig.discovery.exit_share` and `vet_in_flight` don't bound them. They wait while more than half of the shared addresses rest.
+- With `discovery` in `work` every check starts here, once a minute, and none on the regular addresses (except with `beside`). Which names are checked, and in which order, stays as set (`ig.discovery.min_priority`).
+- The file is read when a pod starts. A missing or wrong one (a line that is no proxy URL, an address twice, one of the regular addresses) keeps the whole group out; `IgsIgSharedStopped` says `file`, the log names the line, and the regular addresses go on.
+
+**After a refusal** (rate limit, checkpoint, login page) a shared task doesn't move to another address, as regular tasks do (`ig.block_hops`). It waits for the end of the rest and goes on through the same address. A second refusal leaves it, and so does a wait of more than three hours (`igs_shared_left_total{kind}`, job counter `left_to_next_visit`; never the DLQ):
+
+| What | What becomes of it |
+|---|---|
+| a check of a name | the name is checked again after a day; the refusal doesn't count as one of its three tries |
+| a first read | what was read is stored, the job ends `partial`, and the account's next visit on the schedule reads it in full |
+| a post | its page is owed (`post_pages`), from a day later on, with the regular addresses' other pages |
+
+**Stop rules**, judged once a minute by the leader scheduler, from the counts of the UTC day:
+
+| Who | When | For how long |
+|---|---|---|
+| one address, from 50 answers or requests on | more than 10% of its answers are refusals, or more than 20% of its requests get no answer, or it rested more than 12 hours | a day; the third time in two weeks until it is switched on |
+| the whole group | more than 5% of its last 500 answers are refusals, or fewer than half of its addresses work for 10 minutes | six hours; the second time in a week until it is switched on |
+
+While the group is stopped its work waits, for at most `scheduler.reaper_max_wait` (72 h). A new account whose first read waits there has no visits until then. So when the group stays off, take `first_read` out of `work`: new accounts are then read through the regular addresses at once.
+
+Rest for the day's page loads isn't counted. Stops are kept in the table `shared_stops`, by number. **Without a scheduler that applies these rules the addresses aren't used:** its word holds for five minutes.
+
+```bash
+kubectl -n igs exec deploy/igs-scheduler -- igsctl shared status
+```
+
+shows what each address did today and every stop, by number (reads only). To use an address again before its day is over, or after its third stop (it comes back within 15 minutes):
+
+```bash
+kubectl -n igs exec deploy/igs-scheduler -- igsctl shared on --address 7
+```
+
+The whole group, within a minute:
+
+```bash
+kubectl -n igs exec deploy/igs-scheduler -- igsctl shared on
+```
+
+To stop the whole group at once, without a restart:
+
+```bash
+kubectl -n igs exec deploy/igs-scheduler -- igsctl shared off
+```
+
+**To take the group out of use:** set `work: []` and leave the Secret named until the two queues are empty (`igs_kafka_consumer_lag` of `igs-ig-crawler-profile-shared` and `igs-ig-crawler-post-shared`), then drop `sharedAddresses.existingSecret`. Without the addresses nobody reads the queues: their jobs are closed as `partial` after `scheduler.reaper_max_wait`.
+
+**What to read:** `igs_shared_addresses{state}`, `igs_shared_stopped{reason}`, `igs_shared_stops_total{scope, reason}`, `igs_shared_held{reason}`, `igs_shared_ceiling_rps`, `igs_shared_rps`, `igs_shared_block_rate`. To compare the two groups, the usual metrics by `tier` (`isp`, `shared`): `igs_ig_requests_total` by `class`, `igs_ig_request_seconds`, `igs_exit_rests_total` by `reason`, `igs_exit_page_loads_total`. The alerts about blocks, resting exits and parked tasks leave the shared group out; it has `IgsIgSharedRefusals` and `IgsIgSharedStopped`.
+
 ## Reels that only the reels tab shows
 
 An account can keep a reel out of its grid. Since 28 December 2026 igs reads such a reel like any other post: when the reels tab shows a reel that is neither stored nor started from the grid, the visit starts its page and comments, at most 20 a visit (`stage.MaxReelsStarted`; the owner's number).
@@ -971,7 +1036,7 @@ The persister is the first stage to back up: its backlog peaked at 136,716 recor
 - 300k profiles every 3 hours (about 28 runs a second, 150 to 300 requests a second) needs 600 to 1,200 exits at 0.25 a second each.
 - Size the exit pool from `igs_exits`, `igs_exits_resting` and the schedule lag: when `igs:ig_leader:schedule_lag_seconds` grows while few exits rest, add exits.
 
-**Kafka.** `configs/ig/topics.yaml` holds the topics as the platform creates them in production, sized for 10,000 profiles: 99 partitions, replication 3 (REQ-008 fix 20). Crawl tasks keep 24 h (the backfill lane 72 h), media tasks 72 h, retries 48 h, dead letters 14 days, `ig.*` 7 days and erasure 30 days.
+**Kafka.** `configs/ig/topics.yaml` holds the topics as the platform creates them in production, sized for 10,000 profiles: 99 partitions, replication 3 (REQ-008 fix 20), and 9 more for the two queues of the [shared addresses](#shared-addresses). Crawl tasks keep 24 h (the backfill lane 72 h), media tasks 72 h, retries 48 h, dead letters 14 days, `ig.*` 7 days and erasure 30 days.
 - Each topic's partitions bound the pods that consume it, and the chart's KEDA maxima follow: crawler-profile 6 (`igs.task.profile.p1`), crawler-post 12 (`igs.task.post.p1`), persister and normalizer 12 (`ig.comment.v1`), media-downloader 3. `TestKEDAMaximaFitTopics` checks every values file against the topics.
 - At 10,000 profiles the exits, not the pods, set the pace (above). To grow past that, raise the partitions first: the platform changes them in `kafka.tf` (they can only grow), then raise the KEDA maxima to match.
 

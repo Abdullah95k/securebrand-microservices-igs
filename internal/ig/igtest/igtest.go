@@ -55,6 +55,10 @@ type Options struct {
 // ExitName is the name of exit i (from 1) of Options.Exits.
 func ExitName(i int) string { return fmt.Sprintf("exit%d.test:%d", i, 10000+i) }
 
+// SharedName is the name of shared address i (from 1) of a stack's
+// Options.Shared.
+func SharedName(i int) string { return fmt.Sprintf("shared%d.test:%d", i, 20000+i) }
+
 // exitDoer names its exit on every request.
 type exitDoer struct {
 	transport.Doer

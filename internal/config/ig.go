@@ -100,6 +100,8 @@ type IG struct {
 	// ListFirst stores the posts of the accounts that have the option
 	// list_first from their lists, and reads each one's page once later.
 	ListFirst IGListFirst `koanf:"list_first"`
+	// Shared is the second group of proxy addresses.
+	Shared IGShared `koanf:"shared"`
 	// AccountRequests: the platform's account registry asks igs to add,
 	// change, pause, resume or collect an account now
 	// (registry.account_request.v1, REQ-019 item 4.3). Off until the
@@ -400,6 +402,7 @@ func (c *Config) validateIG() []error {
 	if l := g.ListFirst; l.PageAfter < 0 || l.PagesPerHour < 1 || l.MaxInFlight < 1 || l.HoldRestingShare < 0 || l.HoldRestingShare > 1 {
 		errs = append(errs, errors.New("ig.list_first: page_after must not be negative, pages_per_hour and max_in_flight must be > 0, hold_resting_share in [0, 1]"))
 	}
+	errs = append(errs, c.validateShared()...)
 	if d := g.Discovery; d.Enabled {
 		for _, src := range d.Sources {
 			switch src {

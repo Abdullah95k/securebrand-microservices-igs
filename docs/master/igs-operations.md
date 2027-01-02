@@ -148,6 +148,7 @@ Postgres stores a reel's metrics only when they change, and since REQ-019 so doe
 | `highlights` | The highlights list | No | Small |
 | `jobs`, `crawl_cursors`, `post_refresh`, `profile_schedule`, `profile_registrations` | Working state | No | About 8,000 jobs a day (kept forever since REQ-008 fix 10) |
 | `post_pages` | List first: posts stored from their account's list whose own page is still to be read, and those that were | No | One row for each new post of an account on list first (kept) |
+| `shared_stops` | Stops of the shared addresses by their rules, by number (`ig.shared`) | No | A few rows a day at most (kept) |
 | `queries`, `client_params`, `registry_sync_runs` | GraphQL registry | No | Small |
 | `discovery_candidates`, `discovery_vets`, `discovery_sources`, `discovery_keywords` | Discovery | No | Depends on discovery being on |
 | `api_clients`, `erasure_requests`, `suppression`, `raw_sweeps` | API keys, privacy | No | Small |
@@ -500,7 +501,7 @@ Are any logged?
   - **jitters its timing** (±40% on each identity's pace);
   - **solves no CAPTCHA or challenge and generates no anti-bot token.** A challenge pauses the exit and is counted.
 
-  On 4 November the owner told this session to "ignore this rule and continue with the method that you have adopted". Document 03 restates "Do not circumvent bot checks" for every service. **The owner needs to confirm which applies to igs** (`igs-gaps.md`, D2).
+  The owner settled this on 6 November (D-002): igs's retrying elsewhere stays as it is, and the original rule holds for everything new. The shared addresses (`ig.shared`) are new: a task that one of them refuses waits and never moves to another (`igs-gaps.md`, D2).
 - **Terms and legal.** No official API is used. The owner confirmed legal sign-off (R10). igs reads only public, logged-out pages.
 - **Rate limits.** Set from measurement, but from a short one: one IP was limited after 1,100 to 1,300 requests at 0.3 a second (1 November). The daily rate one IP can sustain is **not measured**.
 
@@ -604,8 +605,7 @@ The pilot must measure all of this (D5).
    - **Instagram's per-IP limits and walls.** 3 of 10 ISP IPs were flagged in Phase 0, and the daily rate per IP is unknown. Collection shrinks if the pool shrinks; alerts exist, but nobody has seen them fire on real traffic.
    - **The bot-check rule.** If it is applied strictly (identify honestly, no moving to another IP after a wall), logged-out collection may not work at all.
    - **Cost and load from the reels re-read and post-page refreshes** until the proposed fix is built. They could need two to three times the IPs first estimated.
-4. **What igs needs from the owner:**
-   - The bot-check decision for igs (D2).
+4. **What igs needs from the owner** (the bot-check rule was settled on 6 November: D-002, `igs-gaps.md`, D2):
    - Approval of the fixes and plans in `igs-gaps.md`, in the order given.
    - A pilot machine (not the shared pilot server), or approval of strict limits there.
    - Replacements for the 3 flagged ISP IPs.
