@@ -19,7 +19,9 @@ import (
 // fbs uses another, so the two never collide.
 var mediaNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("https://securebrand/igs/media"))
 
-// MediaID is the stable id of one rendition of an Instagram media item.
+// MediaID is the stable id of one rendition of an Instagram media item. The
+// analysis works it out from a post's number as well, to read a list's picture
+// and its page's once (2 January 2027): tell it before this changes.
 func MediaID(pk, variant string) string {
 	return uuid.NewHash(sha1.New(), mediaNamespace, []byte(pk+"|"+variant), 5).String() //nolint:gosec // UUIDv5
 }
