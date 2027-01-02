@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/discovery"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/keywords"
 )
 
@@ -130,4 +131,23 @@ func readKeywordFile(path string) ([]keywords.SeedKeyword, error) {
 		out = append(out, k)
 	}
 	return out, nil
+}
+
+// discoveryEvidence prints how many names wait and what the checks of the
+// others found, by what ig.discovery.evidence weighs: counts, no name.
+func discoveryEvidence(ctx context.Context, cfg *config.Config, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("unknown argument %q", args[0])
+	}
+	db, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	list, err := discovery.CountEvidence(ctx, db)
+	if err != nil {
+		return err
+	}
+	printJSON(list)
+	return nil
 }

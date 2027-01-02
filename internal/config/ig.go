@@ -268,6 +268,22 @@ type IGListFirst struct {
 	Pictures bool `koanf:"pictures"`
 }
 
+// The orders of ig.discovery.order.
+const (
+	OrderSightings = "sightings"
+	OrderEvidence  = "evidence"
+)
+
+// IGDiscoveryEvidence weighs what is known of a new name without a question
+// to Instagram; a name's weights are added.
+type IGDiscoveryEvidence struct {
+	Coauthor float64 `koanf:"coauthor"` // wrote a post together with a followed account
+	Account  float64 `koanf:"account"`  // each followed account that tagged or named it, up to five
+	Place    float64 `koanf:"place"`    // on a post at an Iraqi place
+	Word     float64 `koanf:"word"`     // an Iraqi word in the username
+	Script   float64 `koanf:"script"`   // a display name in Arabic or Kurdish letters
+}
+
 // IGDiscovery is profile discovery (M11): the accounts the crawl meets in
 // the profiles it reads are vetted with one profile read each, scored for
 // Iraqi signals, and registered for the schedule at Threshold or above.
@@ -295,6 +311,11 @@ type IGDiscovery struct {
 	// it (a co-author counts 3, a tag 2, a mention 2, a comment 1, a
 	// sighting on a post located in Iraq 2 more).
 	MinPriority float64 `koanf:"min_priority"`
+	// Order is which new name is checked first: OrderSightings, the one met
+	// most, or OrderEvidence, the one with the most Evidence. By evidence,
+	// names that only commented aren't checked.
+	Order    string              `koanf:"order"`
+	Evidence IGDiscoveryEvidence `koanf:"evidence"`
 	// VetInFlight caps vets running at once (each a backfill-lane job).
 	VetInFlight int `koanf:"vet_in_flight"`
 	// Interval is how often the leader scheduler vets and decides.
@@ -413,6 +434,12 @@ func (c *Config) validateIG() []error {
 		}
 		if d.Threshold <= 0 || d.VetInFlight <= 0 || d.Interval <= 0 || d.FlushEvery <= 0 || d.MinPriority < 0 || d.RevetAfter < 0 {
 			errs = append(errs, errors.New("ig.discovery: threshold, vet_in_flight, interval and flush_every must be > 0; min_priority and revet_after not negative"))
+		}
+		if d.Order != "" && d.Order != OrderSightings && d.Order != OrderEvidence {
+			errs = append(errs, fmt.Errorf("ig.discovery.order: %q must be sightings or evidence", d.Order))
+		}
+		if e := d.Evidence; min(e.Coauthor, e.Account, e.Place, e.Word, e.Script) < 0 {
+			errs = append(errs, errors.New("ig.discovery.evidence: no weight may be negative"))
 		}
 		if d.HoldRestingShare < 0 || d.HoldRestingShare > 1 {
 			errs = append(errs, errors.New("ig.discovery.hold_resting_share must be in [0, 1]"))

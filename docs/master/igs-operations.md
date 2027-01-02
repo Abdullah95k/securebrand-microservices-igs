@@ -260,7 +260,7 @@ Important settings and their defaults (`ig:` section):
 | `browser.enabled` | false (`max_concurrent` 2, `max_share` 0.02) |
 | `capture_raw` | all |
 | `budget` | enabled; the requests and bytes limits are 0, meaning none set |
-| `discovery.enabled` | **false in `default.yaml`, true in the chart's values**. `threshold` 4, `min_priority` 2, `vet_in_flight` 50, **`max_new_per_day` 0, meaning no cap** |
+| `discovery.enabled` | **false in `default.yaml`, true in the chart's values**. `threshold` 4, `min_priority` 2, `order` `sightings`, `vet_in_flight` 50, **`max_new_per_day` 0, meaning no cap** |
 | `privacy.pii_mode` | full |
 | `crawler.max_attempts` | 5 (`max_total_attempts` 50) |
 | `lease_ttl` | 120s |

@@ -204,7 +204,7 @@ var (
 	// (rate_limited, login_wall, ..., transport, drift).
 	DiscoveryAudienceReads = counterVec("discovery_audience_reads_total", "Vets' comment reads for the Iraqi-commenter test, by result (ok, or the answer that ended the sample).", "result")
 	DiscoveryAudience      = counterVec("discovery_audience_checks_total", "Discovery's Iraqi-commenter test on decided candidates, by result (in_scope, below_share, too_few, none).", "result")
-	DiscoveryQueue         = gaugeVec("discovery_candidates", "Discovery candidates by status (new counts those at ig.discovery.min_priority or above).", "status")
+	DiscoveryQueue         = gaugeVec("discovery_candidates", "Discovery candidates by status (new counts those at ig.discovery.min_priority or above, and with ig.discovery.order evidence only those that did more than comment).", "status")
 	DiscoveryHeld          = gaugeVec("discovery_held", "1 while discovery starts no vets, by reason (schedule_behind, exits_resting, rests_unknown).", "reason")
 
 	// List first (ig.list_first): the pages owed for posts stored from a

@@ -10,6 +10,7 @@
 //	igsctl registry set --file query.json
 //	igsctl registry import --file phase0/out/registry.yaml   make every query of a registry file active
 //	igsctl dlq replay [--reason R] [--max N] [--persist]
+//	igsctl discovery evidence              names waiting and what their checks found, by kind of evidence (counts; reads only)
 //	igsctl discovery keywords seed|import --file F|list|enable ID|disable ID   the shared Iraq place list
 //	igsctl raw shapes [--query post_page] [--since 24h]   the structure of responses igs could not read; prints no content
 //	igsctl raw lists [--since 72h] [--compare 40]         the structure of the answers about accounts whose list of posts is empty, beside accounts with posts; prints no content
@@ -45,6 +46,7 @@ commands:
   registry list | registry set --file query.json | registry import --file registry.yaml [--keep-promoted]
   dlq replay [--reason R] [--max N] [--idle 10s] [--persist]
   discovery import --file accounts.txt [--origin google|facebook|youtube|manual]
+  discovery evidence
   discovery keywords seed | import --file F.yaml|F.csv | list [--language L] [--group G] | enable ID | disable ID
   profiles import --file accounts.txt [--client NAME] [--tier hot|warm|long_tail|auto | --interval 30m] [--paused] [--no-backfill]
                   [--max-age-days N] [--counts] [--list-first]
@@ -101,6 +103,8 @@ func main() {
 		err = dlqReplay(ctx, cfg, rest)
 	case "discovery import":
 		err = discoveryImport(ctx, cfg, rest)
+	case "discovery evidence":
+		err = discoveryEvidence(ctx, cfg, rest)
 	case "discovery keywords":
 		err = discoveryKeywords(ctx, cfg, rest)
 	case "profiles import":
