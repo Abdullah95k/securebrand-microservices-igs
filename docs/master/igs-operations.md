@@ -406,7 +406,7 @@ Are any logged?
 **Health.** `/healthz` reports the process is alive. `/readyz` checks each binary's own dependencies: Postgres, Kafka, Valkey or S3, as that binary uses them.
 
 **Metrics.**
-- Prefix `igs_`, 59 metric variables.
+- Prefix `igs_`, 60 metric variables.
 - Key ones for "is it working":
   - `igs_ig_requests_total` by outcome and query;
   - `igs_ig_response_bytes` and `igs_proxy_bytes_total`;
@@ -419,7 +419,7 @@ Are any logged?
   - `igs_schedule_lag_seconds`;
   - `igs_discovery_sightings_total` and `igs_discovery_vets_total`;
   - `igs_content_written_total`;
-  - `igs_media_download_total`;
+  - `igs_media_download_total`, and `igs_post_files_total` (posts read, by whether each picture and video has a file to fetch);
   - `igs_registry_sync_last_success_timestamp_seconds`.
 - There are also 10 recording rules (`igs:ig_*`).
 

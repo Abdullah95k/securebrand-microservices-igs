@@ -178,10 +178,17 @@ func NormalizeRef(s string) (string, error) {
 	return "u:" + strings.ToLower(s), nil
 }
 
+// VideoPolicy is a video policy by its name in the configuration and the API.
+func VideoPolicy(name string) (igstaskv1.VideoPolicy, bool) {
+	vp, ok := map[string]igstaskv1.VideoPolicy{"none": igstaskv1.VideoPolicy_VIDEO_POLICY_NONE,
+		"thumbnail": igstaskv1.VideoPolicy_VIDEO_POLICY_THUMBNAIL, "sd": igstaskv1.VideoPolicy_VIDEO_POLICY_SD,
+		"hd": igstaskv1.VideoPolicy_VIDEO_POLICY_HD}[name]
+	return vp, ok
+}
+
 // DefaultLimits are a job's limits from the ig.limits config.
 func DefaultLimits(l config.IGLimits) *igstaskv1.Limits {
-	vp := map[string]igstaskv1.VideoPolicy{"none": igstaskv1.VideoPolicy_VIDEO_POLICY_NONE, "thumbnail": igstaskv1.VideoPolicy_VIDEO_POLICY_THUMBNAIL,
-		"sd": igstaskv1.VideoPolicy_VIDEO_POLICY_SD, "hd": igstaskv1.VideoPolicy_VIDEO_POLICY_HD}[l.VideoPolicy]
+	vp, _ := VideoPolicy(l.VideoPolicy)
 	return &igstaskv1.Limits{
 		MaxAgeSeconds: int64(l.MaxAgeDays) * 86400, MaxPosts: l.MaxPosts, MaxCommentsPerPost: l.MaxCommentsPerPost,
 		IncludeComments: l.IncludeComments, IncludeMedia: l.IncludeMedia, VideoPolicy: vp,

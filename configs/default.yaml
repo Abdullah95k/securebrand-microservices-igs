@@ -228,6 +228,9 @@ limits:            # defaults applied to jobs that do not override them
   include_media: true
   include_comment_media: true
   video_policy: sd   # none | thumbnail | sd | hd
+  # Instead of the job's video policy for a post older than
+  # ig.schedule.post_refresh_window (7 days): a first read would fetch a year
+  # of videos. A job asked for through the API gets what it asks for.
   backfill_video_policy: thumbnail
 
 scheduler:

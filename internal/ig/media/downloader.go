@@ -33,6 +33,10 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/platform/metrics"
 )
 
+// partSize is how much of a larger file is held in memory at a time: the
+// least S3 takes. Fifty videos at once (media.concurrency) then fit the pod.
+const partSize = 5 << 20
+
 // Downloader consumes igs.task.media. DB is a pool on schema ig.
 type Downloader struct {
 	DB       *pgxpool.Pool
@@ -203,7 +207,7 @@ func (d *Downloader) download(ctx context.Context, m *igv1.Media) (*commonv1.S3O
 		src = io.LimitReader(resp.Body, d.MaxBytes+1)
 	}
 	info, err := d.S3.PutObject(ctx, d.Bucket, key, io.TeeReader(src, h), resp.ContentLength, minio.PutObjectOptions{
-		ContentType: ct, PartSize: 8 << 20,
+		ContentType: ct, PartSize: partSize,
 		UserMetadata: map[string]string{"media-id": m.MediaId, "source-media-id": m.SourceMediaId},
 	})
 	if err != nil {

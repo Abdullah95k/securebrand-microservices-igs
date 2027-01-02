@@ -337,12 +337,7 @@ func (d *Deps) spawn(ctx context.Context, children ...*igstaskv1.Task) error {
 func (d *Deps) media(ctx context.Context, b *kafka.Batch, t *igstaskv1.Task, src emit.Source, ms []*igv1.Media) (int64, error) {
 	lim := t.Limits
 	var queued int64
-	hasHD := map[string]bool{}
-	for _, m := range ms {
-		if m.Variant == "hd" {
-			hasHD[m.SourceMediaId] = true
-		}
-	}
+	has := variantsOf(ms)
 	for _, m := range ms {
 		if !d.Emit.KeepMedia(m) {
 			continue
@@ -350,7 +345,11 @@ func (d *Deps) media(ctx context.Context, b *kafka.Batch, t *igstaskv1.Task, src
 		if err := d.Emit.Media(ctx, b, src, m); err != nil {
 			return queued, err
 		}
-		if !lim.GetIncludeMedia() || !wanted(m, lim.GetVideoPolicy(), hasHD[m.SourceMediaId]) {
+		taken := parse.TakenAtFromPK(m.SourceMediaId) // a highlight's item
+		if m.PostTakenAt != nil {
+			taken = m.PostTakenAt.AsTime()
+		}
+		if !lim.GetIncludeMedia() || !wanted(m, d.videoPolicy(t, taken), has) {
 			continue
 		}
 		mt := task.NewMedia(t.JobId, m)
@@ -364,17 +363,100 @@ func (d *Deps) media(ctx context.Context, b *kafka.Batch, t *igstaskv1.Task, src
 	return queued, nil
 }
 
-func wanted(m *igv1.Media, vp igstaskv1.VideoPolicy, hasHD bool) bool {
+// variants are the renditions there are, by item and name.
+type variants map[string]map[string]bool
+
+func variantsOf(ms []*igv1.Media) variants {
+	v := variants{}
+	for _, m := range ms {
+		if v[m.SourceMediaId] == nil {
+			v[m.SourceMediaId] = map[string]bool{}
+		}
+		v[m.SourceMediaId][m.Variant] = true
+	}
+	return v
+}
+
+// videoPolicy is which file of a video taken then t fetches: what its job
+// asks for, but of an old post's what limits.backfill_video_policy says. Old
+// is past the days in which a post is read again (ig.schedule.
+// post_refresh_window): what a first read reaches back to, the read at 30
+// days, a check for a deleted post. A job someone asked for gets what it asks.
+func (d *Deps) videoPolicy(t *igstaskv1.Task, taken time.Time) igstaskv1.VideoPolicy {
+	vp := t.Limits.GetVideoPolicy()
+	window := d.Cfg.IG.Schedule.PostRefreshWindow
+	if t.Lane == igstaskv1.Lane_LANE_P0 || stillOnly(vp) || window <= 0 || taken.IsZero() || time.Since(taken) <= window {
+		return vp
+	}
+	if old, ok := task.VideoPolicy(d.Cfg.Limits.BackfillVideoPolicy); ok {
+		return old
+	}
+	return vp
+}
+
+// stillOnly reports whether vp leaves every video out.
+func stillOnly(vp igstaskv1.VideoPolicy) bool {
+	return vp == igstaskv1.VideoPolicy_VIDEO_POLICY_NONE || vp == igstaskv1.VideoPolicy_VIDEO_POLICY_THUMBNAIL
+}
+
+// wanted reports whether the job's video policy asks for the file of m. A
+// video of one version is wanted whatever that is called: a post page gives
+// its video's one address three times, which is the variant "hd" alone.
+func wanted(m *igv1.Media, vp igstaskv1.VideoPolicy, has variants) bool {
+	hd := vp == igstaskv1.VideoPolicy_VIDEO_POLICY_HD
+	sd := vp == igstaskv1.VideoPolicy_VIDEO_POLICY_SD || vp == igstaskv1.VideoPolicy_VIDEO_POLICY_UNSPECIFIED
 	switch m.Variant {
 	case "hd":
-		return vp == igstaskv1.VideoPolicy_VIDEO_POLICY_HD
+		return hd || (sd && !has[m.SourceMediaId]["sd"])
 	case "sd":
-		return vp == igstaskv1.VideoPolicy_VIDEO_POLICY_SD || vp == igstaskv1.VideoPolicy_VIDEO_POLICY_UNSPECIFIED ||
-			(vp == igstaskv1.VideoPolicy_VIDEO_POLICY_HD && !hasHD)
+		return sd || (hd && !has[m.SourceMediaId]["hd"])
 	case "thumbnail":
 		return vp != igstaskv1.VideoPolicy_VIDEO_POLICY_NONE
 	}
 	return true
+}
+
+// postFiles counts a post whose page was read by whether each of its
+// pictures and videos has a file to fetch (igs_post_files_total). A video's
+// still picture doesn't stand in for it. A job that wants no files isn't
+// counted, nor is a post whose videos are left out by the policy.
+func (d *Deps) postFiles(t *igstaskv1.Task, p *igv1.Post, ms []*igv1.Media) {
+	var taken time.Time
+	if p.TakenAt != nil {
+		taken = p.TakenAt.AsTime()
+	}
+	vp := d.videoPolicy(t, taken)
+	if !t.Limits.GetIncludeMedia() || stillOnly(vp) {
+		return
+	}
+	has := variantsOf(ms)
+	own := map[string]bool{}
+	for _, m := range ms {
+		own[m.SourceMediaId] = own[m.SourceMediaId] || (m.Variant != "thumbnail" && wanted(m, vp, has))
+	}
+	items := make([]string, 0, len(p.Children))
+	for _, c := range p.Children {
+		items = append(items, itoa(c.MediaPk))
+	}
+	if len(items) == 0 {
+		items = []string{itoa(p.MediaPk)}
+	}
+	files := "queued"
+	for _, it := range items {
+		if !own[it] {
+			files = "missing"
+		}
+	}
+	kind := "photo"
+	switch {
+	case p.ProductType == "clips":
+		kind = "reel"
+	case p.MediaType == igv1.MediaType_MEDIA_TYPE_VIDEO:
+		kind = "video"
+	case p.MediaType == igv1.MediaType_MEDIA_TYPE_CAROUSEL:
+		kind = "carousel"
+	}
+	metrics.PostFiles.WithLabelValues(kind, files).Inc()
 }
 
 // watermark returns the newest post time stored for a profile's grid.
