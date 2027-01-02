@@ -175,7 +175,9 @@ type ExitStat struct {
 	// Limits counts the exit's rate limits, and Limited the requests it
 	// sent while limited (each answered 429).
 	Limits, Limited int
-	count           int
+	// Refuse is how many of its next requests are answered 429 (RefuseExit).
+	Refuse int
+	count  int
 	until           time.Time
 }
 
@@ -198,6 +200,25 @@ func (s *Server) ExitStats() map[string]ExitStat {
 	return out
 }
 
+// RefuseExit answers the next n requests through exit with 429.
+func (s *Server) RefuseExit(exit string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exitLocked(exit).Refuse = n
+}
+
+func (s *Server) exitLocked(exit string) *ExitStat {
+	if s.exits == nil {
+		s.exits = map[string]*ExitStat{}
+	}
+	st := s.exits[exit]
+	if st == nil {
+		st = &ExitStat{}
+		s.exits[exit] = st
+	}
+	return st
+}
+
 // exitLimited counts a request through r's exit and reports whether the
 // exit is rate-limited (ExitRateLimit).
 func (s *Server) exitLimited(r *http.Request, query bool) bool {
@@ -207,15 +228,13 @@ func (s *Server) exitLimited(r *http.Request, query bool) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.exits == nil {
-		s.exits = map[string]*ExitStat{}
-	}
-	st := s.exits[exit]
-	if st == nil {
-		st = &ExitStat{}
-		s.exits[exit] = st
-	}
+	st := s.exitLocked(exit)
 	st.Requests++
+	if st.Refuse > 0 {
+		st.Refuse--
+		st.Limited++
+		return true
+	}
 	k := s.opts.Faults.ExitRateLimit
 	if k <= 0 {
 		return false

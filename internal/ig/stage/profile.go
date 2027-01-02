@@ -75,9 +75,10 @@ func (s *ProfileStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 	if sc == nil {
 		return Outcome{Result: Fail, Reason: "profile task without profile scope"}
 	}
-	if sc.Vet || sc.ExploreKind != "" {
+	if (sc.Vet || sc.ExploreKind != "") && !onShared(t) {
 		// A vet's requests, and a discovery page's, take at most
-		// discovery's share of each exit (ig.discovery.exit_share).
+		// discovery's share of each exit (ig.discovery.exit_share). On the
+		// shared addresses they have no regular visits to leave room for.
 		ctx = session.WithShare(ctx, session.ShareDiscovery)
 	}
 	if sc.ExploreKind != "" {
@@ -92,7 +93,7 @@ func (s *ProfileStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 	if sc.Username == "" {
 		return Outcome{Result: Fail, Reason: "profile task without a username (" + sc.ProfileRef + ")"}
 	}
-	id, err := d.identity(ctx, "profile", t.Stalls)
+	id, err := d.identity(ctx, t, "profile")
 	if err != nil {
 		return noIdentity(t, "", err, c)
 	}
@@ -560,7 +561,7 @@ func (s *ProfileStage) explorePage(ctx context.Context, t *igstaskv1.Task, sc *i
 	if path == "" {
 		return Outcome{Result: Fail, Reason: "discovery page: unknown kind " + sc.ExploreKind, Counters: c}
 	}
-	id, err := d.identity(ctx, "profile", t.Stalls)
+	id, err := d.identity(ctx, t, "profile")
 	if err != nil {
 		return noIdentity(t, "", err, c)
 	}

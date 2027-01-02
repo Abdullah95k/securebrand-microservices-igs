@@ -338,6 +338,46 @@ func TestAcquireElsewhere(t *testing.T) {
 	}
 }
 
+// AcquireAt returns identities on one exit alone, a new one where others are
+// idle, and fails while that exit rests.
+func TestAcquireAt(t *testing.T) {
+	pool, proxies, _ := ispPool(t, 8)
+	ctx := context.Background()
+	a, _ := pool.Acquire(ctx, "isp")
+	at := a.Endpoint.Exit()
+	b, err := pool.AcquireAt(ctx, "isp", at) // in use: another one on it
+	if err != nil || b == a || b.Endpoint.Exit() != at {
+		t.Fatalf("while it is in use: %v", err)
+	}
+	pool.Release(b)
+	pool.Release(a)
+	c, _ := pool.AcquireElsewhere(ctx, "isp", at)
+	pool.Release(c)
+	for range 3 {
+		id, err := pool.AcquireAt(ctx, "isp", at)
+		if err != nil || id.Endpoint.Exit() != at {
+			t.Fatalf("%v", err)
+		}
+		pool.Release(id)
+	}
+	if !proxies.Has("isp", at) || proxies.Has("isp", "isp#99") || proxies.Has("other", at) {
+		t.Error("Has isn't the tier's exits")
+	}
+	if !proxies.RestEnd(at).IsZero() {
+		t.Error("it rests")
+	}
+	proxies.Rest(a.Endpoint, time.Hour)
+	if left := time.Until(proxies.RestEnd(at)); left < 59*time.Minute || left > 61*time.Minute {
+		t.Errorf("rests for %v", left)
+	}
+	if id, err := pool.AcquireAt(ctx, "isp", at); !errors.Is(err, proxy.ErrTierOpen) && !errors.Is(err, proxy.ErrNoFreeExit) {
+		t.Fatalf("while it rests: %v %v", id, err)
+	}
+	if _, err := pool.Acquire(ctx, "isp"); err != nil {
+		t.Fatalf("the others are free: %v", err)
+	}
+}
+
 // Every request waits on its exit's fleet-wide pace; direct egress has
 // none.
 func TestExitPacing(t *testing.T) {

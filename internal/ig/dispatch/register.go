@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	mrand "math/rand/v2"
 	"time"
 
@@ -117,7 +118,7 @@ func (d *Dispatcher) Register(ctx context.Context, cfg *config.Config, r Registr
 	if !backfill {
 		return res, nil
 	}
-	j, _, err := d.Create(ctx, Request{ClientID: r.BackfillOwner, Kind: KindBackfill, Lane: igstaskv1.Lane_LANE_P2, Mode: "full",
+	j, _, err := d.Create(ctx, Request{ClientID: r.BackfillOwner, Kind: KindBackfill, Lane: firstReadLane(cfg, r.Ref, pl.Tier), Mode: "full",
 		ProfileRef: r.Ref, Limits: lim, RefreshProfile: true, Params: r.Params})
 	if err != nil {
 		return res, err
@@ -125,6 +126,22 @@ func (d *Dispatcher) Register(ctx context.Context, cfg *config.Config, r Registr
 	res.Backfill = j
 	_, err = d.DB.Exec(ctx, `UPDATE profile_schedule SET last_job_id = $2, last_run_at = now() WHERE profile_ref = $1`, r.Ref, j.ID)
 	return res, err
+}
+
+// firstReadLane is the queue of an account's first read: the shared
+// addresses' when they take first reads (ig.shared.work), except for a
+// client's account. With ig.shared.beside every second account's stays with
+// the regular addresses, by its name.
+func firstReadLane(cfg *config.Config, ref, tier string) igstaskv1.Lane {
+	if tier == TierHot || !cfg.IG.SharedWork(config.SharedFirstRead) {
+		return igstaskv1.Lane_LANE_P2
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(ref))
+	if cfg.IG.Shared.Beside && h.Sum32()%2 == 0 {
+		return igstaskv1.Lane_LANE_P2
+	}
+	return igstaskv1.Lane_LANE_SHARED
 }
 
 func jitter(iv time.Duration, share float64) time.Duration {

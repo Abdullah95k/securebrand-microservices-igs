@@ -85,7 +85,7 @@ func Retry(t *igstaskv1.Task, cursor string) *igstaskv1.Task {
 func Replay(t *igstaskv1.Task, now time.Time) *igstaskv1.Task {
 	c := clone(t)
 	c.TaskId = hashID("replay", t.TaskId, strconv.FormatInt(now.UnixNano(), 10))
-	c.Attempt, c.Stalls = 0, 0
+	c.Attempt, c.Stalls, c.Hold = 0, 0, nil
 	c.EnqueuedAt = timestamppb.New(now)
 	return c
 }

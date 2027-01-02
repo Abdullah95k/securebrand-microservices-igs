@@ -132,13 +132,20 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 		aimd := ratelimit.NewController(rdb, cfg.Kafka.TopicPrefix, cfg.IG.AIMD, cfg.IG.GlobalRPS)
 		loops = append(loops, func(ctx context.Context) error { return scheduler.Every(ctx, "aimd", cfg.IG.AIMD.Interval, aimd.Tick) })
 	}
+	sh := igapp.ScheduleShared(cfg, db, rdb)
+	loops = append(loops, sh.Loops...)
 	if cfg.IG.Discovery.Enabled {
 		vetter := &discovery.Vetter{DB: db, Dispatch: disp, Cfg: cfg, Candidates: igapp.CandidatePublisher(producer)}
 		if cfg.IG.ShareExitRests {
 			vetter.Rests = ratelimit.NewExitRests(rdb, cfg.Kafka.TopicPrefix)
 		}
+		if sh.Addresses > 0 {
+			vetter.Shared, vetter.SharedAddresses = sh.Store, sh.Addresses
+		}
 		loops = append(loops, func(ctx context.Context) error {
 			return scheduler.Every(ctx, "discovery", cfg.IG.Discovery.Interval, vetter.Tick)
+		}, func(ctx context.Context) error {
+			return scheduler.Every(ctx, "shared-checks", discovery.SharedEvery, vetter.SharedTick)
 		}, func(ctx context.Context) error {
 			return keywords.Watch(ctx, db, discovery.KeywordsRefresh, discovery.UseKeywords)
 		})

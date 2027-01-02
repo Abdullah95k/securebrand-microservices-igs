@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,10 +73,22 @@ type Vetter struct {
 	// picks the next page's kind in turn.
 	pagesListed time.Time
 	pageTurn    int
+
+	// Shared and SharedAddresses are the shared addresses' keeper and how
+	// many of them are in use (SharedTick).
+	Shared          SharedState
+	SharedAddresses int
+	sharedHeld      string
+	allowed         float64
+	turn            int
+	// mu: Tick and SharedTick run in loops of their own.
+	mu sync.Mutex
 }
 
 // Tick runs one round.
 func (v *Vetter) Tick(ctx context.Context) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if err := v.decide(ctx); err != nil {
 		return fmt.Errorf("discovery: decide: %w", err)
 	}
@@ -101,11 +114,11 @@ func (v *Vetter) Tick(ctx context.Context) error {
 		return fmt.Errorf("discovery: schedule check: %w", err)
 	}
 	v.setHeld(reason)
-	if reason == "" {
-		if err := v.start(ctx); err != nil {
+	if reason == "" && !v.onShared() {
+		if err := v.startRegular(ctx); err != nil {
 			return fmt.Errorf("discovery: start vets: %w", err)
 		}
-		if err := v.pages(ctx); err != nil {
+		if err := v.pages(ctx, igstaskv1.Lane_LANE_P2); err != nil {
 			return fmt.Errorf("discovery: pages: %w", err)
 		}
 	}
@@ -190,7 +203,7 @@ func (v *Vetter) rescore(ctx context.Context) error {
 // ig.discovery.pages), one at a time: at most per_day a day, evenly
 // spread, kinds in turn, the page due longest first. It runs only while
 // vets may start (the holds), and each load takes discovery's exit share.
-func (v *Vetter) pages(ctx context.Context) error {
+func (v *Vetter) pages(ctx context.Context, lane igstaskv1.Lane) error {
 	p := v.Cfg.IG.Discovery.Pages
 	if p.PerDay <= 0 || len(p.Kinds) == 0 {
 		return nil
@@ -225,7 +238,7 @@ func (v *Vetter) pages(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, _, err := v.Dispatch.Create(ctx, dispatch.Request{Kind: dispatch.KindDiscovery, Lane: igstaskv1.Lane_LANE_P2, Limits: lim,
+	if _, _, err := v.Dispatch.Create(ctx, dispatch.Request{Kind: dispatch.KindDiscovery, Lane: lane, Limits: lim,
 		Explore: &dispatch.Explore{Kind: k, Key: key}, Params: map[string]any{"page": k}}); err != nil {
 		slog.Warn("discovery: page not started", "kind", k, "err", err)
 		return nil
@@ -541,17 +554,28 @@ func (v *Vetter) decide(ctx context.Context) error {
 	return nil
 }
 
-// start dispatches vets for the most seen new candidates, up to
-// vet_in_flight vetting at once. A candidate already on the schedule is
-// marked registered without a vet.
-func (v *Vetter) start(ctx context.Context) error {
+// startRegular starts vets on the regular addresses, up to vet_in_flight
+// vetting at once; those still out on the shared ones don't count.
+func (v *Vetter) startRegular(ctx context.Context) error {
 	d := v.Cfg.IG.Discovery
 	var inflight int
-	if err := v.DB.QueryRow(ctx, `SELECT count(*) FROM discovery_candidates WHERE status = 'vetting'`).Scan(&inflight); err != nil {
+	if err := v.DB.QueryRow(ctx, `SELECT count(*) FROM discovery_candidates c WHERE status = 'vetting'
+		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job_id = c.vet_job_id AND j.lane = $1)`, int16(igstaskv1.Lane_LANE_SHARED)).Scan(&inflight); err != nil {
 		return err
 	}
-	free := d.VetInFlight - inflight
-	if free <= 0 {
+	if d.VetInFlight <= inflight {
+		return nil
+	}
+	return v.start(ctx, slices.Repeat([]igstaskv1.Lane{igstaskv1.Lane_LANE_P2}, d.VetInFlight-inflight), recheckSlots(d.VetInFlight, d.RecheckShare))
+}
+
+// start dispatches vets for the most seen new candidates, one for each of
+// lanes, and among them re-vets while fewer than rechecks are out. A
+// candidate already on the schedule is marked registered without a vet.
+func (v *Vetter) start(ctx context.Context, lanes []igstaskv1.Lane, rechecks int) error {
+	d := v.Cfg.IG.Discovery
+	free := len(lanes)
+	if free == 0 {
 		return nil
 	}
 	type cand struct {
@@ -572,13 +596,13 @@ func (v *Vetter) start(ctx context.Context) error {
 	// Re-vets of small candidates first, within their share of the slots
 	// (those already running count against it), oldest decision first.
 	var list []cand
-	if slots := recheckSlots(d.VetInFlight, d.RecheckShare); slots > 0 {
+	if rechecks > 0 {
 		var running int
 		if err := v.DB.QueryRow(ctx, `SELECT count(*) FROM discovery_candidates c WHERE c.status = 'vetting'
 				AND EXISTS (SELECT 1 FROM discovery_vets x WHERE x.username = c.username AND x.status = 'small')`).Scan(&running); err != nil {
 			return err
 		}
-		if n := min(free, slots-running); n > 0 {
+		if n := min(free, rechecks-running); n > 0 {
 			var err error
 			if list, err = pick(`SELECT username, coalesce(user_pk, 0), true FROM discovery_candidates
 				WHERE status = 'recheck' ORDER BY decided_at LIMIT $1`, n); err != nil {
@@ -588,7 +612,7 @@ func (v *Vetter) start(ctx context.Context) error {
 	}
 	if n := free - len(list); n > 0 {
 		news, err := pick(`SELECT username, coalesce(user_pk, 0), false FROM discovery_candidates
-			WHERE status = 'new' AND priority >= $1 ORDER BY analysis_score DESC NULLS LAST, priority DESC LIMIT $2`, d.MinPriority, n)
+			WHERE status = 'new' AND priority >= $1 AND (vet_after IS NULL OR vet_after <= now()) ORDER BY analysis_score DESC NULLS LAST, priority DESC LIMIT $2`, d.MinPriority, n)
 		if err != nil {
 			return err
 		}
@@ -618,12 +642,13 @@ func (v *Vetter) start(ctx context.Context) error {
 			}
 			continue
 		}
-		j, _, err := v.Dispatch.Create(ctx, dispatch.Request{Kind: dispatch.KindDiscovery, Lane: igstaskv1.Lane_LANE_P2, Mode: "full",
+		j, _, err := v.Dispatch.Create(ctx, dispatch.Request{Kind: dispatch.KindDiscovery, Lane: lanes[0], Mode: "full",
 			ProfileRef: "u:" + c.username, Limits: lim, Vet: true, Params: map[string]any{"candidate": c.username}})
 		if err != nil {
 			slog.Warn("discovery: vet not started", plog.Account(c.pk, "u:"+c.username), "err", err)
 			continue
 		}
+		lanes = lanes[1:]
 		if c.recheck {
 			metrics.DiscoveryRechecks.Inc()
 		}

@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -121,6 +122,9 @@ type Pool struct {
 	// shared, when set, spreads rests to every process that uses the same
 	// exits (ShareRests).
 	shared RestStore
+	// OnAnswer, when set before the pool is used, is told of every request's
+	// outcome by exit: the counts the shared addresses' stop rules go by.
+	OnAnswer func(ep Endpoint, c detect.Class)
 }
 
 // RestStore shares exit rests between processes: a rest one crawler pod
@@ -338,6 +342,20 @@ func (p *Pool) Available(tier string) bool {
 	return false
 }
 
+// Has reports whether exit is one of tier's static exits.
+func (p *Pool) Has(tier, exit string) bool {
+	t, ok := p.tiers[tier]
+	return ok && slices.ContainsFunc(t.Static(), func(ep Endpoint) bool { return ep.Exit() == exit })
+}
+
+// RestEnd is when exit's rest ends; zero when it doesn't rest.
+func (p *Pool) RestEnd(exit string) time.Time {
+	if until, open := p.rests.OpenUntil(exit); open {
+		return until
+	}
+	return time.Time{}
+}
+
 // IsOpen reports whether ep's bucket cools down or ep's exit rests.
 func (p *Pool) IsOpen(ep Endpoint) bool {
 	return (ep.Bucket != "" && p.breakers.IsOpen(ep.Bucket)) || (ep.Exit() != "" && p.rests.IsOpen(ep.Exit()))
@@ -358,6 +376,9 @@ func (p *Pool) Rest(ep Endpoint, d time.Duration) {
 // while that is resting or probed after a rest. Blocks and transport
 // failures count against them.
 func (p *Pool) Observe(ep Endpoint, c detect.Class) {
+	if p.OnAnswer != nil {
+		p.OnAnswer(ep, c)
+	}
 	failed := c.Blocking() || c == detect.Transport
 	if ep.Bucket != "" {
 		p.breakers.Observe(ep.Bucket, failed)
@@ -395,6 +416,10 @@ func staticBuckets(tier string, endpoints []string) []string {
 	out := make([]string, len(endpoints))
 	for i, e := range endpoints {
 		g := staticGroup(e)
+		if u, err := url.Parse(e); err == nil && tier == config.SharedTier {
+			// One gateway, perhaps given by its IP: every address is its own.
+			g = u.User.Username() + "@" + u.Host
+		}
 		if _, ok := n[g]; !ok {
 			n[g] = len(n) + 1
 		}

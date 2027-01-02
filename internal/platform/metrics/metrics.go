@@ -216,6 +216,16 @@ var (
 	PostPagesHanded = counter("post_pages_handed_out_total", "Owed pages handed out to the crawlers, second tries included.")
 	PostPagesHeld   = gaugeVec("post_pages_held", "1 while no owed page is handed out, by reason (exits_resting, rests_unknown).", "reason")
 
+	// The shared addresses (ig.shared), counted by themselves.
+	SharedAddresses = gaugeVec("shared_addresses", "Shared addresses by state (usable, resting, stopped), as the leader scheduler's stop rules see them.", "state")
+	SharedStopped   = gaugeVec("shared_stopped", "1 while the shared addresses are not used at all, by reason (file: unreadable or wrong; refusals, addresses: the stop rules for the whole group; manual: igsctl shared off).", "reason")
+	SharedStops     = counterVec("shared_stops_total", "Stops by the shared addresses' rules, by scope (address, group) and reason.", "scope", "reason")
+	SharedLeft      = counterVec("shared_left_total", "Tasks of the shared addresses left to the next visit after a second refusal, by kind (check, first_read, post).", "kind")
+	SharedHeld      = gaugeVec("shared_held", "1 while no name check starts on the shared addresses, by reason (stopped, no_rules, exits_resting, rests_unknown).", "reason")
+	SharedCeiling   = gauge("shared_ceiling_rps", "The shared addresses' own request ceiling set by AIMD.")
+	SharedRPS       = gauge("shared_rps", "Responses per second through the shared addresses (last AIMD window).")
+	SharedBlockRate = gauge("shared_block_rate", "Share of the shared addresses' responses that were blocks (last AIMD window).")
+
 	// Registry sync (igs-registry-sync).
 	RegistrySyncRuns        = counterVec("registry_sync_runs_total", "Registry sync runs by status (ok, degraded, error).", "status")
 	RegistrySyncLastSuccess = gauge("registry_sync_last_success_timestamp_seconds", "When the last registry sync run that gave every query a verdict completed.")

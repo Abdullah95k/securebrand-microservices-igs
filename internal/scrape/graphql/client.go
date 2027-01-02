@@ -72,6 +72,31 @@ type Response struct {
 	RawRef string
 }
 
+// Ceiling is the most requests a second AIMD allows.
+type Ceiling interface{ RPS() int }
+
+// Outcomes receives every response.
+type Outcomes interface {
+	Observe(c detect.Class, lane string, wireBytes int64)
+}
+
+// Group is the ceiling of a proxy tier that stands by itself, and where its
+// responses are counted. Its breakers are its own too: an answer that only
+// its addresses get wrong doesn't stop the question for the others.
+type Group struct {
+	Ceiling  Ceiling
+	Outcomes Outcomes
+}
+
+// OutcomesOf is where the responses of tier's requests are counted; nil when
+// nothing counts them.
+func (c *Client) OutcomesOf(tier string) Outcomes {
+	if g, ok := c.Groups[tier]; ok {
+		return g.Outcomes
+	}
+	return c.Outcomes
+}
+
 // Client sends GraphQL requests on behalf of identities.
 type Client struct {
 	Registry    registry.Registry
@@ -88,17 +113,25 @@ type Client struct {
 	// Ceiling, when set, replaces GlobalRPS with the fleet ceiling AIMD
 	// publishes; Outcomes receives every response (class, lane, wire
 	// bytes) for AIMD and the traffic budget.
-	Ceiling  interface{ RPS() int }
-	Outcomes interface {
-		Observe(c detect.Class, lane string, wireBytes int64)
-	}
+	Ceiling  Ceiling
+	Outcomes Outcomes
+	// Groups are the proxy tiers that are paced and counted by themselves:
+	// their requests take nothing of the fleet's ceiling and tell nothing of
+	// its block rate.
+	Groups map[string]Group
 	// Breakers short-circuit a (query, doc_id) whose responses keep being
 	// rejected or failing to parse, so a Facebook change does not turn into
 	// a wave of wasted requests. nil disables them.
 	Breakers *breaker.Set
 }
 
-func breakerKey(q registry.Query) string { return q.Name + "|" + q.DocID }
+func (c *Client) breakerKey(tier string, q registry.Query) string {
+	key := q.Name + "|" + q.DocID
+	if _, ok := c.Groups[tier]; ok {
+		key += "|" + tier
+	}
+	return key
+}
 
 // Parsed reports whether a response of resp's query parsed with every
 // required field. Stages call it after parsing; it feeds the breakers, and
@@ -109,7 +142,7 @@ func (c *Client) Parsed(resp *Response, ok bool) {
 		return
 	}
 	if c.Breakers != nil && resp.Query.DocID != "" {
-		c.Breakers.Observe(breakerKey(resp.Query), !ok)
+		c.Breakers.Observe(c.breakerKey(proxy.ExitTier(resp.Exit), resp.Query), !ok)
 	}
 	// Also when the OK copy was kept: the drifted ones belong with the
 	// failures, kept for good, where replay looks first.
@@ -149,9 +182,10 @@ func (c *Client) Do(ctx context.Context, id *session.Identity, req Request) (*Re
 	if err != nil {
 		return nil, err
 	}
-	if c.Breakers != nil && !c.Breakers.Allow(breakerKey(q)) {
+	tier := id.Endpoint.Tier
+	if c.Breakers != nil && !c.Breakers.Allow(c.breakerKey(tier, q)) {
 		fb, ok := c.Registry.Fallback(req.Query, q.DocID)
-		if !ok || !c.Breakers.Allow(breakerKey(fb)) {
+		if !ok || !c.Breakers.Allow(c.breakerKey(tier, fb)) {
 			metrics.QueryShortCircuit.WithLabelValues(q.Name).Inc()
 			return &Response{Query: q, Class: detect.SchemaDrift,
 				Reason: "breaker open for " + q.Name + " doc_id " + q.DocID + ": its responses keep failing; waiting for a registry or parser update"}, nil
@@ -164,7 +198,7 @@ func (c *Client) Do(ctx context.Context, id *session.Identity, req Request) (*Re
 	}
 	if resp.Class == detect.RegistryStale {
 		if c.Breakers != nil {
-			c.Breakers.Observe(breakerKey(q), true)
+			c.Breakers.Observe(c.breakerKey(tier, q), true)
 		}
 		if fb, ok := c.Registry.Fallback(req.Query, q.DocID); ok {
 			return c.do(ctx, id, fb, req)
@@ -211,8 +245,8 @@ func (c *Client) do(ctx context.Context, id *session.Identity, q registry.Query,
 		if ctx.Err() == nil { // a cancelled request says nothing about the exit
 			session.Outcome(id, detect.Transport)
 		}
-		if c.Outcomes != nil {
-			c.Outcomes.Observe(detect.Transport, req.Lane, int64(len(body))) // the request went out
+		if o := c.OutcomesOf(tier); o != nil {
+			o.Observe(detect.Transport, req.Lane, int64(len(body))) // the request went out
 		}
 		metrics.Requests.WithLabelValues(q.Name, detect.Transport.String(), tier).Inc()
 		return nil, fmt.Errorf("%w: %w", ErrTransport, err)
@@ -230,8 +264,8 @@ func (c *Client) do(ctx context.Context, id *session.Identity, q registry.Query,
 		cls, reason = detect.SoftError, "empty body"
 	}
 	session.Outcome(id, cls)
-	if c.Outcomes != nil {
-		c.Outcomes.Observe(cls, req.Lane, tr.BytesIn+tr.BytesOut)
+	if o := c.OutcomesOf(tier); o != nil {
+		o.Observe(cls, req.Lane, tr.BytesIn+tr.BytesOut)
 	}
 	metrics.Requests.WithLabelValues(q.Name, cls.String(), tier).Inc()
 	var ref string
@@ -260,11 +294,14 @@ func (c *Client) pace(ctx context.Context, id *session.Identity, req Request) er
 			return err
 		}
 	}
-	global := c.GlobalRPS
-	if c.Ceiling != nil {
-		if v := c.Ceiling.RPS(); v > 0 {
+	global, ceiling, key := c.GlobalRPS, c.Ceiling, "global"
+	if g, ok := c.Groups[id.Endpoint.Tier]; ok {
+		ceiling, key = g.Ceiling, "global:"+id.Endpoint.Tier
+	}
+	if ceiling != nil {
+		if v := ceiling.RPS(); v > 0 {
 			global = v
 		}
 	}
-	return c.Limiter.Wait(ctx, "global", global)
+	return c.Limiter.Wait(ctx, key, global)
 }

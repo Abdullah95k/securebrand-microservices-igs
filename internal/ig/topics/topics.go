@@ -5,6 +5,7 @@ package topics
 
 import (
 	"fmt"
+	"slices"
 
 	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
 )
@@ -94,7 +95,8 @@ func CrawlerGroup(stage string, lane igstaskv1.Lane) string {
 // RetryTopics are consumed by the retry relay.
 var RetryTopics = []string{Retry30s, Retry5m}
 
-// Lanes in priority order.
+// Lanes in priority order: those that share the crawlers' places and the
+// regular addresses. LANE_SHARED stands beside them (ig.shared).
 var Lanes = []igstaskv1.Lane{igstaskv1.Lane_LANE_P0, igstaskv1.Lane_LANE_P1, igstaskv1.Lane_LANE_P2}
 
 // TaskTopic returns the work topic for a task kind and lane, and false for
@@ -118,7 +120,7 @@ func TaskTopic(kind igstaskv1.Kind, lane igstaskv1.Lane) (string, bool) {
 func TaskTopics() []string {
 	var out []string
 	for _, k := range []igstaskv1.Kind{igstaskv1.Kind_KIND_PROFILE, igstaskv1.Kind_KIND_POST} {
-		for _, l := range Lanes {
+		for _, l := range append(slices.Clone(Lanes), igstaskv1.Lane_LANE_SHARED) {
 			t, _ := TaskTopic(k, l)
 			out = append(out, t)
 		}
@@ -126,13 +128,15 @@ func TaskTopics() []string {
 	return append(out, TaskMedia)
 }
 
-// LaneName returns p0/p1/p2.
+// LaneName returns p0/p1/p2, or shared.
 func LaneName(l igstaskv1.Lane) string {
 	switch l {
 	case igstaskv1.Lane_LANE_P0:
 		return "p0"
 	case igstaskv1.Lane_LANE_P2:
 		return "p2"
+	case igstaskv1.Lane_LANE_SHARED:
+		return "shared"
 	default:
 		return "p1"
 	}
@@ -145,6 +149,8 @@ func ParseLane(s string) igstaskv1.Lane {
 		return igstaskv1.Lane_LANE_P0
 	case "p2":
 		return igstaskv1.Lane_LANE_P2
+	case "shared":
+		return igstaskv1.Lane_LANE_SHARED
 	default:
 		return igstaskv1.Lane_LANE_P1
 	}

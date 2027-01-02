@@ -84,6 +84,14 @@ func (w *Worker) Run(ctx context.Context, t *igstaskv1.Task) error {
 		_, err := d.Jobs.Done(ctx, t.JobId, t.TaskId, nil)
 		return ignoreUnspawned(err)
 	}
+	if onShared(t) {
+		// Refused before: it waits for the end of its address's rest, in the
+		// retry topics, a few minutes at a time.
+		if left, over := d.holdLeft(t); left > 0 && !over {
+			metrics.Tasks.WithLabelValues(name, lane, "parked").Inc()
+			return w.toRetry(ctx, t, pauseFor(left))
+		}
+	}
 	lease, ok, err := d.Ckpt.Acquire(ctx, task.ScopeKey(t), t.LineageId, w.LeaseTTL)
 	if err != nil {
 		return err
@@ -100,10 +108,15 @@ func (w *Worker) Run(ctx context.Context, t *igstaskv1.Task) error {
 		// one rather than read on (which could end the stream without it
 		// and leave the registered continuation pending for good).
 		out = Outcome{Result: Continue, Next: next, Counters: maps.Clone(before.Counters)}
+	} else if _, over := d.holdLeft(t); onShared(t) && over {
+		out = d.leave(ctx, t, before.Counters)
 	} else {
 		start := time.Now()
 		out = st.Run(ctx, t)
 		metrics.TaskSeconds.WithLabelValues(name).Observe(time.Since(start).Seconds())
+		if onShared(t) {
+			out = d.sharedOutcome(ctx, t, out)
+		}
 	}
 	if out.Result == Continue && out.Next != nil {
 		if err := w.recordYield(ctx, t, out); err != nil {

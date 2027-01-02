@@ -15,6 +15,8 @@
 //	igsctl raw lists [--since 72h] [--compare 40]         the structure of the answers about accounts whose list of posts is empty, beside accounts with posts; prints no content
 //	igsctl repair times [--apply]         comments stored under another time than their post's: counts them; --apply moves and joins them
 //	igsctl pages count                     list first: how many posts wait for their page, were read, are gone (numbers only; reads only)
+//	igsctl shared status                   the shared addresses: what each did today and their stops, by number (reads only)
+//	igsctl shared on [--address N]         end a shared address's stops, or the whole group's; shared off stops the group
 //	igsctl pages owe --since 72h [--apply] posts of list-first accounts stored without their comments: counts them; --apply has their pages read again
 //	igsctl health                          what to check first: schedule, jobs, last data, exits, lag (exit 1 when BAD)
 package main
@@ -50,6 +52,7 @@ commands:
   profiles pause --file accounts.txt | profiles resume --file accounts.txt
   profiles list-first --file accounts.txt [--off]
   pages count | pages owe --since 72h [--apply]
+  shared status | shared on [--address N] | shared off
   raw shapes [--query post_page] [--since 24h] [--max 200] [--compare 40]
   raw lists [--since 72h] [--compare 40]
   repair times [--apply] [--posts] [--batch 50] [--pause 200ms]
@@ -108,6 +111,10 @@ func main() {
 		err = pagesCount(ctx, cfg, rest)
 	case "pages owe":
 		err = pagesOwe(ctx, cfg, rest)
+	case "shared status":
+		err = sharedStatus(ctx, cfg, rest)
+	case "shared on", "shared off":
+		err = sharedSwitch(ctx, cfg, rest, sub == "on")
 	case "raw shapes":
 		err = rawShapes(ctx, cfg, rest)
 	case "raw lists":
