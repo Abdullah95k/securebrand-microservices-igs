@@ -178,7 +178,7 @@ type ExitStat struct {
 	// Refuse is how many of its next requests are answered 429 (RefuseExit).
 	Refuse int
 	count  int
-	until           time.Time
+	until  time.Time
 }
 
 // QueryCount is how many requests of a query (by friendly name) arrived.

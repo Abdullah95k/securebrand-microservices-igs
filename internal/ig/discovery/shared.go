@@ -44,8 +44,9 @@ type SharedState interface {
 func (v *Vetter) onShared() bool { return v.Cfg.IG.SharedWork(config.SharedDiscovery) }
 
 // SharedTick starts checks on the shared addresses: a minute's part of
-// ig.shared.pages_per_hour, and at most two open for each address. With ig.shared.beside every second one goes to the
-// regular addresses, as long as these have room for discovery.
+// ig.shared.pages_per_hour, and at most two open for each address. With
+// ig.shared.beside every second one goes to the regular addresses, as long
+// as these have room for discovery.
 func (v *Vetter) SharedTick(ctx context.Context) error {
 	if !v.onShared() {
 		return nil

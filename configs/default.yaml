@@ -614,6 +614,16 @@ ig:
     analysis_intake: true
     threshold: 4
     min_priority: 2
+    # Which new name is checked first: sightings (the one met most, mostly
+    # people who comment a lot) or evidence (the one with the most of what
+    # follows; names that only commented aren't checked at all).
+    order: sightings
+    evidence:
+      coauthor: 5   # wrote a post together with a followed account
+      account: 1    # each followed account that tagged or named it, up to 5
+      place: 3      # on a post at an Iraqi place
+      word: 3       # Iraq, a place or the Kurds in the username
+      script: 2     # a display name in Arabic or Kurdish letters
     vet_in_flight: 50
     interval: 30s
     revet_after: 720h

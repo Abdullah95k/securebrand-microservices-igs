@@ -203,7 +203,7 @@ An erasure request (`POST /v1/erasure-requests`) still deletes a person's data, 
 1. **Sightings.** Crawlers count the accounts they meet in the posts they read: tagged accounts, co-authors, mentions, and commenters (commenters only with `pii_mode: full`). Erased people are never counted.
    - They also record which registered accounts each one was met in (`ig.discovery_sources`). How many different registered accounts link to an account is its Iraqi audience (`sources`).
    - Each sighting adds to the account's priority: a co-author 3, a tag or a mention 2, a comment 1, a sighting on a post located in Iraq 2 more, and each new registered account it is met in 3.
-2. **Vetting.** Every `interval`, the leader scheduler vets the highest-priority accounts at `min_priority` (2) or above, up to `vet_in_flight` (50) at once, [while regular collection keeps up](#discovery-waits-for-regular-collection). A vet is a backfill-lane (p2) job of kind `discovery`:
+2. **Vetting.** Every `interval`, the leader scheduler vets the highest-priority accounts (or, by [evidence](#which-name-is-checked-first), those with the most of it) at `min_priority` (2) or above, up to `vet_in_flight` (50) at once, [while regular collection keeps up](#discovery-waits-for-regular-collection). A vet is a backfill-lane (p2) job of kind `discovery`:
    - it reads the profile and its newest 12 posts' captions, 2 or 3 requests;
    - it writes them to `ig.discovery_candidates`;
    - it publishes nothing, so accounts that are not registered never reach the analysis.
@@ -311,6 +311,31 @@ Operations:
   - Vets share the exits with crawling (about 10 s of one exit's time each) and wait behind scheduled runs (lane p2). They take at most a tenth of each exit's rate (`exit_share`, below). The daily budget holds them with backfill.
   - To slow discovery, lower `vet_in_flight`.
   - **Daily cap:** `max_new_per_day` (0, no cap, by default) is the most profiles discovery registers a day. The day starts at 00:00 UTC, 03:00 Iraq time. Over it, candidates wait as `capped` (`igs_discovery_candidates{status="capped"}`) and are registered on the next days. Profiles registered by hand or with `accept` neither count towards it nor wait for it. Setting the cap back to 0 lets every capped candidate through on the next vetter tick. Production runs without a cap (the owner, 6 November 2026); tests, staging and a canary may set one.
+
+### Which name is checked first
+
+`ig.discovery.order` says it:
+- **`sightings`** (default, as before 2 January 2027): the name met most. Of a million names that waited on 2 January, 99.5% had only commented, and those who comment a lot come first. They are people, hardly ever pages.
+- **`evidence`**: only names that did more than comment, and first those with the most of this:
+
+| `ig.discovery.evidence` | Default | The name |
+|---|---|---|
+| `coauthor` | 5 | wrote a post together with a followed account |
+| `account` | 1 | was tagged or named, for each followed account up to five. The count of accounts holds those it only commented on too, so it is never more than its tags, mentions and posts together |
+| `place` | 3 | stood on a post at an Iraqi place |
+| `word` | 3 | has Iraq, an Iraqi place or the Kurds in its username |
+| `script` | 2 | has a display name in Arabic or Kurdish letters. Seen on tags and co-authors. Only that fact is stored (`arabic_name`), not the name |
+
+- The weights are added. Equal ones go by sightings. A name that the analysis scored (`analysis_score`) goes before all others, in both orders.
+- Names that came from a place or hashtag page, a list or another collector count as having done more than comment.
+- `min_priority` still holds in both orders: nothing below it is checked. `igs_discovery_candidates{status="new"}` counts the names that wait in the order set.
+- The order decides only who is asked first. Who is registered is the score's decision, as before.
+
+**To set the weights,** compare what the checks found (counts only, reads only). A name with two kinds of evidence counts in both lines:
+
+```bash
+kubectl -n igs exec deploy/igs-scheduler -- igsctl discovery evidence
+```
 
 ### Discovery waits for regular collection
 

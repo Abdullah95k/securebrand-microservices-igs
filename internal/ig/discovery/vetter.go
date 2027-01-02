@@ -611,8 +611,8 @@ func (v *Vetter) start(ctx context.Context, lanes []igstaskv1.Lane, rechecks int
 		}
 	}
 	if n := free - len(list); n > 0 {
-		news, err := pick(`SELECT username, coalesce(user_pk, 0), false FROM discovery_candidates
-			WHERE status = 'new' AND priority >= $1 AND (vet_after IS NULL OR vet_after <= now()) ORDER BY analysis_score DESC NULLS LAST, priority DESC LIMIT $2`, d.MinPriority, n)
+		sql, args := pickNew(d)
+		news, err := pick(sql, append([]any{d.MinPriority, n}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -765,7 +765,8 @@ func (v *Vetter) forgetSuppressed(ctx context.Context, username string, pk int64
 // gauges counts the candidates by status (new: those due a vet).
 func (v *Vetter) gauges(ctx context.Context) error {
 	rows, err := v.DB.Query(ctx, `SELECT status, count(*) FROM discovery_candidates
-		WHERE status <> 'new' OR priority >= $1 GROUP BY status`, v.Cfg.IG.Discovery.MinPriority)
+		WHERE status <> 'new' OR (priority >= $1 AND (NOT $2 OR `+led+`)) GROUP BY status`,
+		v.Cfg.IG.Discovery.MinPriority, v.Cfg.IG.Discovery.Order == config.OrderEvidence)
 	if err != nil {
 		return err
 	}
