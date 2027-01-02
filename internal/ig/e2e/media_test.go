@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/api"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/dispatch"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/normalize"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/parse"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
 )
 
@@ -438,4 +440,39 @@ func TestFirstReadLeavesOldVideos(t *testing.T) {
 		t.Fatalf("%d of %d old videos were fetched", oldTouched, old)
 	}
 	t.Logf("%d recent videos fetched, %d old ones left", recent, old)
+}
+
+// A file whose address ran out before its download was never handed over: the
+// next read of its post brings an address that works, and it is fetched then.
+func TestExpiredFileIsFetchedLater(t *testing.T) {
+	sp := spec()
+	sp.Profiles, sp.PostsPerProfile = 1, 6
+	s := Start(t, Options{Spec: sp})
+	s.StartMedia(t)
+	ctx := context.Background()
+	p := s.World.Profiles()[0]
+	lim := s.Limits()
+	lim.IncludeMedia = true
+	id := ""
+	for _, pt := range p.Posts {
+		if pt.MediaType == 1 {
+			id = parse.MediaID(strconv.FormatInt(pt.PK, 10), "original")
+			break
+		}
+	}
+	if id == "" {
+		t.Fatal("the account has no photo")
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO media (media_id, source_media_id, variant, kind, owner_type, user_pk, status, last_error)
+		VALUES ($1, 'x', 'original', 'photo', 'post', $2, 'expired', 'source url expired before download')`, id, p.PK); err != nil {
+		t.Fatal(err)
+	}
+	s.Wait(t, 3*time.Minute, s.Crawl(t, p.Username, full, lim, nil))
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		if st := one[string](t, s, `SELECT status FROM media WHERE media_id = $1`, id); st == "ready" {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the file is still %q", st)
+		}
+	}
 }

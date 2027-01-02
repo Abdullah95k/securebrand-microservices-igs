@@ -29,7 +29,8 @@ func (s *ProfileStage) startPosts(ctx context.Context, t *igstaskv1.Task, posts 
 
 // listOnly stores the posts that a list showed, given as the tasks that
 // would read them, without opening their pages. Each page is owed before its
-// post is published, so no stored post is without one. A post that is stored
+// post is published, so no stored post is without one. With ig.list_first.
+// pictures the list's picture goes with the post. A post that is stored
 // already, or whose page was handed out, is passed over. shown is what the
 // list says of them; late are those published just now though their pk is
 // older, whose page is read page_after from now.
@@ -48,6 +49,7 @@ func (s *ProfileStage) listOnly(ctx context.Context, t *igstaskv1.Task, posts []
 	now := d.now()
 	var pages []owed.Post
 	var out []*igv1.Post
+	pics := map[int64]*igv1.Media{}
 	for _, p := range posts {
 		sc := p.GetPost()
 		if known[sc.MediaPk] || d.Suppression.PageSuppressed(sc.OwnerPk) {
@@ -75,6 +77,11 @@ func (s *ProfileStage) listOnly(ctx context.Context, t *igstaskv1.Task, posts []
 			post.IsPinned = &pinned
 		}
 		out = append(out, post)
+		if d.Cfg.IG.ListFirst.Pictures {
+			video := sc.MediaType == igv1.MediaType_MEDIA_TYPE_VIDEO || sc.ProductType == "clips"
+			pics[sc.MediaPk] = parse.ListPicture(it.ThumbnailURL, video, parse.MediaCtx{UserPK: sc.OwnerPk, MediaPK: sc.MediaPk, OwnerType: "post",
+				PostTakenAt: sc.TakenAt, AltText: it.AltText})
+		}
 	}
 	if err := owed.Add(ctx, d.DB, pages); err != nil {
 		return err
@@ -87,6 +94,14 @@ func (s *ProfileStage) listOnly(ctx context.Context, t *igstaskv1.Task, posts []
 		}
 		if err := d.Emit.Post(ctx, b, src, p); err != nil {
 			return err
+		}
+		if pic := pics[p.MediaPk]; pic != nil {
+			n, err := d.media(ctx, b, t, src, []*igv1.Media{pic})
+			if err != nil {
+				return err
+			}
+			c["media"]++
+			c["media_queued"] += n
 		}
 	}
 	if err := b.Wait(ctx); err != nil {

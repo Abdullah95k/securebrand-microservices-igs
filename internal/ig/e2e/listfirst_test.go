@@ -10,6 +10,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/abdullah95k/securebrand-contracts/conformance"
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 
 	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
@@ -23,11 +24,14 @@ import (
 )
 
 // listFirstStack is a stack with ig.list_first on, fast enough for a test.
-func listFirstStack(t *testing.T, spec fakeig.Spec) (*Stack, *scheduler.Pages) {
+func listFirstStack(t *testing.T, spec fakeig.Spec, more ...func(*config.Config)) (*Stack, *scheduler.Pages) {
 	t.Helper()
 	s := Start(t, Options{Spec: spec, Config: func(c *config.Config) {
 		c.IG.ListFirst.Enabled = true
 		c.IG.ListFirst.PagesPerHour, c.IG.ListFirst.MaxInFlight = 100_000, 100_000
+		for _, fn := range more {
+			fn(c)
+		}
 	}})
 	s.StartScheduler()
 	db := s.dbs["scheduler"]
@@ -136,6 +140,10 @@ func TestListFirst(t *testing.T) {
 	}
 	if n := count(t, s, owedOpen); n != posts {
 		t.Fatalf("%d pages owed, want %d", n, posts)
+	}
+	// The list's pictures are taken only with ig.list_first.pictures.
+	if n := count(t, s, `SELECT count(*) FROM media WHERE owner_type = 'post' AND user_pk = $1`, acc.PK); n != 0 {
+		t.Fatalf("%d pictures before a page was read", n)
 	}
 	if n := count(t, s, `SELECT count(*) FROM post_pages WHERE next_try_at < taken_at + interval '24 hours'`); n != 0 {
 		t.Fatalf("%d pages are due sooner than a day after their post", n)
@@ -382,5 +390,72 @@ func TestListFirstEnds(t *testing.T) {
 	readOwed(t, s, pages, 0)
 	if n := count(t, s, `SELECT count(*) FROM posts WHERE media_pk = ANY($1) AND status = 'visible' AND status_reason IS NULL AND comment_count IS NOT NULL`, gated); n != len(gated) {
 		t.Errorf("%d of %d posts read once their pages opened", n, len(gated))
+	}
+}
+
+// The owner, 2 January 2027: with ig.list_first.pictures the small picture
+// that the list shows comes with the post, without its page. The page's own
+// follow a day later as ever, under their own ids. A hot account has none.
+func TestListFirstPictures(t *testing.T) {
+	sp := spec()
+	sp.GatedEvery = 0
+	s, pages := listFirstStack(t, sp, func(c *config.Config) { c.IG.ListFirst.Pictures, c.IG.Limits.IncludeMedia = true, true })
+	s.StartNormalizer(t)
+	s.StartMedia(t)
+	acc, hot := s.World.Profiles()[0], s.World.Profiles()[1]
+	truth, _ := s.World.Truth(acc.Username, time.Now().AddDate(-1, 0, 0))
+	posts := len(truth.Posts)
+	if c := registerListFirst(t, s, acc.Username, "warm").Counters; c["posts_detailed"] != 0 || c["media_queued"] != int64(posts) {
+		t.Fatalf("first read: %v, want %d pictures and no page", c, posts)
+	}
+	settled := func(what, q string, want int) {
+		t.Helper()
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+			n := count(t, s, q, acc.PK)
+			if n == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %d, want %d", what, n, want)
+			}
+		}
+	}
+	const listed = `SELECT count(*) FROM media m JOIN posts p USING (media_pk) WHERE m.user_pk = $1 AND m.variant = 'list' AND m.status = 'ready'
+		AND m.kind = CASE WHEN p.media_type = 2 THEN 'thumbnail' ELSE 'photo' END`
+	settled("pictures from the list", listed, posts)
+	if n := count(t, s, `SELECT count(*) FROM media WHERE user_pk = $1 AND owner_type = 'post' AND variant <> 'list'`, acc.PK); n != 0 {
+		t.Fatalf("%d other files before a page was read", n)
+	}
+	if c := listVisit(t, s, acc.PK).Counters; c["media_queued"] != 0 {
+		t.Fatalf("the next visit took the pictures again: %v", c)
+	}
+	if registerListFirst(t, s, hot.Username, "hot"); count(t, s, `SELECT count(*) FROM media WHERE user_pk = $1 AND variant = 'list'`, hot.PK) != 0 {
+		t.Fatal("a hot account has pictures from its list")
+	}
+
+	readOwed(t, s, pages, 0)
+	checkTruth(t, s, truth)
+	// A post's two pictures share Instagram's number.
+	settled("posts with the page's picture too", `SELECT count(DISTINCT p.media_pk) FROM media p JOIN media l USING (source_media_id)
+		WHERE p.user_pk = $1 AND l.variant = 'list' AND l.status = 'ready' AND p.status = 'ready' AND p.media_id <> l.media_id
+			AND p.variant IN ('original', 'thumbnail') AND p.parent_media_pk IS NULL`, posts)
+	settled("pictures from the list after the pages", listed, posts)
+
+	opt, seen := conformance.Options{Production: true}, 0
+	for _, r := range s.ReadTopic(t, topics.ContentMedia, 3*time.Second) {
+		var m contentv1.Media
+		if err := proto.Unmarshal(r.Value, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.Variant != "list" {
+			continue
+		}
+		seen++
+		if err := conformance.Media(&m, opt); err != nil {
+			t.Errorf("%s: %v", m.Envelope.GetId(), err)
+		}
+	}
+	if seen == 0 {
+		t.Error("no picture of a list on content.media.v1")
 	}
 }

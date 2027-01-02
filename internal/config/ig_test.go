@@ -44,8 +44,8 @@ func TestIGDefaults(t *testing.T) {
 	}
 	// List first is off; a page is read once, about a day after its post
 	// (the owner, 2026-12-30).
-	if l := g.ListFirst; l.Enabled || l.PageAfter != 24*time.Hour || l.PagesPerHour != 1000 || l.MaxInFlight != 300 || l.HoldRestingShare != 0.5 {
-		t.Fatalf("list_first %+v: want off, 24h, 1000 pages an hour, 300 in flight, held at half", l)
+	if l := g.ListFirst; l.Enabled || l.PageAfter != 24*time.Hour || l.PagesPerHour != 1000 || l.MaxInFlight != 300 || l.HoldRestingShare != 0.5 || l.Pictures {
+		t.Fatalf("list_first %+v: want off, 24h, 1000 pages an hour, 300 in flight, held at half, no pictures", l)
 	}
 	if p := g.Discovery.Pages; p.PerDay != 0 || len(p.Kinds) != 2 || p.Locations != 200 || p.Revisit != 24*time.Hour {
 		t.Fatalf("discovery.pages %+v: want off, location and hashtag, 200 locations, 24h", p)
