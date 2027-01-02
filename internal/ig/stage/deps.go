@@ -607,8 +607,8 @@ const lateFor = 7 * 24 * time.Hour
 // is when the upload began: a post begun before the newest known one and
 // published after it stands above it in the list and looks older. known
 // reports whether the page holds one that is known, below which the list
-// has nothing new.
-func (d *Deps) latePosts(ctx context.Context, job string, items []parse.GridItem, watermark time.Time) (late map[int64]bool, known bool) {
+// has nothing new. It looks at posts from from on.
+func (d *Deps) latePosts(ctx context.Context, job string, items []parse.GridItem, watermark, from time.Time) (late map[int64]bool, known bool) {
 	if watermark.IsZero() {
 		return nil, false
 	}
@@ -617,7 +617,7 @@ func (d *Deps) latePosts(ctx context.Context, job string, items []parse.GridItem
 		taken := gridTime(it)
 		switch {
 		case taken.After(watermark):
-		case taken.Before(watermark.Add(-lateFor)):
+		case taken.Before(from):
 			known = known || !it.Pinned
 		default:
 			pks = append(pks, it.MediaPK)

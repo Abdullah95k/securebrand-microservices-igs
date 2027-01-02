@@ -247,6 +247,51 @@ func TestWholeListRead(t *testing.T) {
 	w.visit(t, "read for this week", incremental, map[string]int64{"grid_full_passes": 0, "pages_fetched": 1})
 }
 
+// A list that breaks off before a known post leaves a gap: the watermark is
+// at its newest post by then, and the posts behind the break would look known
+// to the next visits, until the weekly read.
+func TestListBrokenOff(t *testing.T) {
+	w := startMissing(t, 20, 0, 12*time.Hour)
+	stored := func(what string, want int) {
+		t.Helper()
+		if n := count(t, w.Stack, `SELECT count(*) FROM posts WHERE status = 'visible'`); n != want {
+			t.Fatalf("%s: %d posts stored, want %d", what, n, want)
+		}
+	}
+	add := func(n int) {
+		t.Helper()
+		for range n { // photos: the reels tab shows a reel whatever the list does
+			_, err := w.World.AddPhoto(w.p.Username, 0)
+			w.must(t, err)
+		}
+	}
+	add(30) // the first page has 12 posts, two of them pinned
+	w.must(t, w.World.SetGridWall(w.p.Username, 12))
+	w.visit(t, "walled before a known post", incremental, map[string]int64{"posts": 10, "timelines_truncated": 1, "grid_gaps": 1})
+	stored("walled", 30)
+	// Still walled: what is new on the first page is read, and the gap stays
+	// where it began.
+	add(1)
+	w.visit(t, "walled again", incremental, map[string]int64{"posts": 1, "timelines_truncated": 1, "grid_gaps": 0, "grid_gaps_closed": 0})
+	w.must(t, w.World.SetGridWall(w.p.Username, 0))
+	w.visit(t, "read on", incremental, map[string]int64{"posts": 20, "posts_late": 20, "pages_fetched": 3, "grid_gaps_closed": 1})
+	stored("read on", 51)
+	w.visit(t, "closed", incremental, map[string]int64{"posts": 0, "pages_fetched": 1, "grid_gaps_closed": 0})
+
+	// A gap nobody could close in a day is left to the weekly read.
+	add(30)
+	w.must(t, w.World.SetGridWall(w.p.Username, 12))
+	w.visit(t, "walled another day", incremental, map[string]int64{"posts": 10, "grid_gaps": 1})
+	if _, err := w.DB.Exec(context.Background(), `UPDATE crawl_cursors SET last_incremental_at = now() - interval '25 hours' WHERE scope_type = 'profile_gap'`); err != nil {
+		t.Fatal(err)
+	}
+	w.visit(t, "a day later", incremental, map[string]int64{"posts": 0, "pages_fetched": 1, "timelines_truncated": 0})
+	w.must(t, w.World.SetGridWall(w.p.Username, 0))
+	w.week(t)
+	w.visit(t, "the weekly read", incremental, map[string]int64{"posts": 20, "grid_full_passes": 1, "grid_gaps_closed": 1})
+	stored("the weekly read", 81)
+}
+
 // A post the visit reads anyway, a refresh or a re-read, isn't looked for
 // beside it when the list doesn't show it.
 func TestMissingAndRefreshed(t *testing.T) {

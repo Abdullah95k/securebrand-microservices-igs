@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
@@ -301,6 +302,68 @@ func (s *ProfileStage) gridBack(ctx context.Context, t *igstaskv1.Task, sc *igst
 	}
 	st.Extra["grid_back"] = strconv.FormatInt(back.Unix(), 10)
 	return back, true
+}
+
+// A gap is what a scheduled visit's list didn't get to: it broke off (a wall,
+// an error) before a known post, yet the watermark is now at its newest one,
+// so the posts behind the break look known. crawl_cursors, scope profile_gap,
+// has the watermark of before in oldest_seen_at, and when it broke off in
+// last_incremental_at. For listRetry each visit reads on to there; after that
+// the weekly read finds what is left.
+
+// gapBack is how far back this run reads the list to close a gap; ok is false
+// without one.
+func (s *ProfileStage) gapBack(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1.ProfileScope, st *checkpoint.State) (back time.Time, ok bool) {
+	d := s.D
+	if d.DB == nil || sc.UserPk == 0 || t.Mode != commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL {
+		return back, false
+	}
+	const none = "no"
+	if v := st.Extra["grid_gap"]; v != "" {
+		return time.Unix(atoi64(v), 0).UTC(), v != none
+	}
+	st.Extra["grid_gap"] = none
+	err := d.DB.QueryRow(ctx, `SELECT oldest_seen_at FROM crawl_cursors WHERE scope_type = 'profile_gap' AND scope_id = $1 AND ordering = 'default'
+		AND state = 'truncated' AND last_incremental_at > $2`, sc.UserPk, d.now().Add(-listRetry)).Scan(&back)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("profile: gap in the list not looked up", plog.Account(sc.UserPk, sc.ProfileRef), "err", err)
+		}
+		return time.Time{}, false
+	}
+	st.Extra["grid_gap"] = strconv.FormatInt(back.Unix(), 10)
+	return back, true
+}
+
+// gapEnd opens a gap when the list ended so (why) before a known post and
+// moved the watermark, and closes one that this run read past. One that is
+// open stays as it is: it reaches further back.
+func (s *ProfileStage) gapEnd(ctx context.Context, t *igstaskv1.Task, sc *igstaskv1.ProfileScope, st *checkpoint.State,
+	c map[string]int64, why string, moved, whole bool) {
+	d := s.D
+	if d.DB == nil || sc.UserPk == 0 || t.Mode != commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL {
+		return
+	}
+	_, open := s.gapBack(ctx, t, sc, st)
+	var err error
+	switch broke := why == "wall" || why == "error"; {
+	case broke && moved && !open && st.Extra["grid_known"] == "" && sc.Watermark != nil:
+		c["grid_gaps"]++
+		_, err = d.DB.Exec(ctx, `
+			INSERT INTO crawl_cursors (scope_type, scope_id, ordering, oldest_seen_at, state, truncated_reason, last_incremental_at, updated_at)
+			VALUES ('profile_gap', $1, 'default', $2, 'truncated', $3, $4, now())
+			ON CONFLICT (scope_type, scope_id, ordering) DO UPDATE SET oldest_seen_at = EXCLUDED.oldest_seen_at, state = EXCLUDED.state,
+				truncated_reason = EXCLUDED.truncated_reason, last_incremental_at = EXCLUDED.last_incremental_at, updated_at = now()`,
+			sc.UserPk, sc.Watermark.AsTime(), why, d.now())
+	case !broke && why != "cap" && (open || whole):
+		var tag pgconn.CommandTag
+		tag, err = d.DB.Exec(ctx, `UPDATE crawl_cursors SET state = 'complete', last_full_at = $2, updated_at = now()
+			WHERE scope_type = 'profile_gap' AND scope_id = $1 AND ordering = 'default' AND state = 'truncated'`, sc.UserPk, d.now())
+		c["grid_gaps_closed"] += tag.RowsAffected()
+	}
+	if err != nil {
+		slog.Warn("profile: gap in the list not recorded", plog.Account(sc.UserPk, sc.ProfileRef), "err", err)
+	}
 }
 
 // behind reports whether the page reaches further back than back.
