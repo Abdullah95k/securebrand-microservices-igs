@@ -77,9 +77,10 @@ func (s *ProfileStage) listOnly(ctx context.Context, t *igstaskv1.Task, posts []
 			post.IsPinned = &pinned
 		}
 		out = append(out, post)
-		if d.Cfg.IG.ListFirst.Pictures {
-			video := sc.MediaType == igv1.MediaType_MEDIA_TYPE_VIDEO || sc.ProductType == "clips"
-			pics[sc.MediaPk] = parse.ListPicture(it.ThumbnailURL, video, parse.MediaCtx{UserPK: sc.OwnerPk, MediaPK: sc.MediaPk, OwnerType: "post",
+		// A video's would be one more still picture of it, and nobody reads
+		// those.
+		if video := sc.MediaType == igv1.MediaType_MEDIA_TYPE_VIDEO || sc.ProductType == "clips"; d.Cfg.IG.ListFirst.Pictures && !video {
+			pics[sc.MediaPk] = parse.ListPicture(it.ThumbnailURL, parse.MediaCtx{UserPK: sc.OwnerPk, MediaPK: sc.MediaPk, OwnerType: "post",
 				PostTakenAt: sc.TakenAt, AltText: it.AltText})
 		}
 	}

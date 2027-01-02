@@ -394,8 +394,9 @@ func TestListFirstEnds(t *testing.T) {
 }
 
 // The owner, 2 January 2027: with ig.list_first.pictures the small picture
-// that the list shows comes with the post, without its page. The page's own
-// follow a day later as ever, under their own ids. A hot account has none.
+// that the list shows of a photo or carousel comes with the post, without its
+// page. The page's own follow a day later as ever, under their own ids. A
+// reel, a video and a hot account have none.
 func TestListFirstPictures(t *testing.T) {
 	sp := spec()
 	sp.GatedEvery = 0
@@ -404,8 +405,12 @@ func TestListFirstPictures(t *testing.T) {
 	s.StartMedia(t)
 	acc, hot := s.World.Profiles()[0], s.World.Profiles()[1]
 	truth, _ := s.World.Truth(acc.Username, time.Now().AddDate(-1, 0, 0))
-	posts := len(truth.Posts)
-	if c := registerListFirst(t, s, acc.Username, "warm").Counters; c["posts_detailed"] != 0 || c["media_queued"] != int64(posts) {
+	c := registerListFirst(t, s, acc.Username, "warm").Counters
+	posts := count(t, s, `SELECT count(*) FROM posts WHERE owner_pk = $1 AND media_type <> 2 AND status_reason = 'list_only'`, acc.PK)
+	if posts == 0 || posts >= len(truth.Posts) {
+		t.Fatalf("%d of %d posts are photos or carousels: the test needs both kinds", posts, len(truth.Posts))
+	}
+	if c["posts_detailed"] != 0 || c["media_queued"] != int64(posts) {
 		t.Fatalf("first read: %v, want %d pictures and no page", c, posts)
 	}
 	settled := func(what, q string, want int) {
@@ -421,7 +426,7 @@ func TestListFirstPictures(t *testing.T) {
 		}
 	}
 	const listed = `SELECT count(*) FROM media m JOIN posts p USING (media_pk) WHERE m.user_pk = $1 AND m.variant = 'list' AND m.status = 'ready'
-		AND m.kind = CASE WHEN p.media_type = 2 THEN 'thumbnail' ELSE 'photo' END`
+		AND m.kind = 'photo' AND p.media_type <> 2`
 	settled("pictures from the list", listed, posts)
 	if n := count(t, s, `SELECT count(*) FROM media WHERE user_pk = $1 AND owner_type = 'post' AND variant <> 'list'`, acc.PK); n != 0 {
 		t.Fatalf("%d other files before a page was read", n)
@@ -438,7 +443,7 @@ func TestListFirstPictures(t *testing.T) {
 	// A post's two pictures share Instagram's number.
 	settled("posts with the page's picture too", `SELECT count(DISTINCT p.media_pk) FROM media p JOIN media l USING (source_media_id)
 		WHERE p.user_pk = $1 AND l.variant = 'list' AND l.status = 'ready' AND p.status = 'ready' AND p.media_id <> l.media_id
-			AND p.variant IN ('original', 'thumbnail') AND p.parent_media_pk IS NULL`, posts)
+			AND p.variant = 'original' AND p.parent_media_pk IS NULL`, posts)
 	settled("pictures from the list after the pages", listed, posts)
 
 	opt, seen := conformance.Options{Production: true}, 0
