@@ -93,6 +93,7 @@ var (
 
 	// Media.
 	MediaDiscoveryToStored = histVec("media_discovery_to_stored_seconds", "Time from media discovery to object stored.", prometheus.ExponentialBuckets(1, 2, 14), "kind")
+	PostFiles              = counterVec("post_files_total", "Posts whose page was read by a job that fetches files and videos, by kind (photo, carousel, video, reel) and files: queued, or missing when one of their pictures or videos had none to fetch.", "kind", "files")
 	MediaOutcome           = counterVec("media_download_total", "Media downloads by outcome.", "kind", "outcome")
 	MediaDeleted           = counterVec("media_deleted_total", "Media objects deleted by reason.", "reason")
 

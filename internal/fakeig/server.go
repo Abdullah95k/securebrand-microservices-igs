@@ -958,20 +958,35 @@ func mediaJSON(post *Post, detail bool, cdn string) map[string]any {
 			m["clips_metadata"] = map[string]any{"music_info": nil, "original_sound_info": map[string]any{"audio_asset_id": fmt.Sprintf("9%d", post.PK),
 				"original_audio_title": "Original audio", "ig_artist": map[string]any{"username": post.Owner.Username, "id": str(post.Owner.PK)}}}
 			m["video_dash_manifest"] = fmt.Sprintf(`<?xml version="1.0"?><MPD mediaPresentationDuration="PT%gS"></MPD>`, post.DurationS)
-			m["video_versions"] = []any{map[string]any{"type": 101, "url": cdn + "/o1/v/t16/" + cdnFile(post.Code) + "_n.mp4?oe=" + cdnExpiry()}}
+			m["video_versions"] = videoVersions(cdn, post.Code)
 		}
 		if post.MediaType == 8 {
 			children := []any{}
 			for k := range post.CarouselCount {
 				code := post.Code + "_" + strconv.Itoa(k)
-				children = append(children, map[string]any{"pk": str(post.PK + int64(k) + 1), "media_type": 1,
-					"accessibility_caption": "synthetic image " + strconv.Itoa(k+1), "image_versions2": candidates(cdn, code)})
+				child := map[string]any{"pk": str(post.PK + int64(k) + 1), "media_type": 1,
+					"accessibility_caption": "synthetic image " + strconv.Itoa(k+1), "image_versions2": candidates(cdn, code)}
+				if k == 1 { // a carousel can hold videos too
+					child["media_type"], child["video_versions"] = 2, videoVersions(cdn, code)
+				}
+				children = append(children, child)
 			}
 			m["carousel_media"] = children
 			m["carousel_media_count"] = post.CarouselCount
 		}
 	}
 	return m
+}
+
+// videoVersions are a video's versions as a logged-out page gives them: one
+// address three times, with no size.
+func videoVersions(cdn, code string) []any {
+	url := cdn + "/o1/v/t16/" + cdnFile(code) + "_n.mp4?oe=" + cdnExpiry()
+	var vs []any
+	for _, typ := range []int{101, 102, 103} {
+		vs = append(vs, map[string]any{"type": typ, "url": url})
+	}
+	return vs
 }
 
 // likes is the like count the post's pages serve: 3 when hidden, as

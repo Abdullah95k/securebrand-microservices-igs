@@ -468,6 +468,11 @@ func (c *Config) Validate() error {
 	if c.Crawler.YieldPages <= 0 {
 		errs = append(errs, errors.New("crawler.yield_pages must be > 0"))
 	}
+	switch c.Limits.BackfillVideoPolicy {
+	case "none", "thumbnail", "sd", "hd":
+	default:
+		errs = append(errs, fmt.Errorf("limits.backfill_video_policy %q must be none, thumbnail, sd or hd", c.Limits.BackfillVideoPolicy))
+	}
 	if c.Limits.MaxAgeDays > c.Limits.MaxAgeCapDays {
 		errs = append(errs, errors.New("limits.max_age_days exceeds limits.max_age_cap_days"))
 	}

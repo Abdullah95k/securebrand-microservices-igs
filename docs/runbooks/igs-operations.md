@@ -64,6 +64,7 @@ The scheduler's pod has the proxy tiers when the `proxies` Secret exists, so its
 | Retries / DLQ | `igs_retries_total{stage}`, `igs_dlq_total{stage,reason}` | low, flat |
 | Persister | `igs_persist_rows_total{entity}`, `igs_persist_batch_seconds`, `igs_persist_quarantined_total` | quarantine 0 |
 | Media | `igs_media_download_total{kind,outcome}`, `igs_media_deleted_total{reason}` | `ttl_expired` ≈ 0 |
+| Posts' files | `igs_post_files_total{kind,files}` | `missing` ≈ 0 for every kind |
 | API | `igs_api_requests_total{code}` | 5xx < 1% |
 
 The leader scheduler alone publishes the AIMD, schedule-lag and consumer-lag values. Every igs binary exports those gauges at 0, and a former leader keeps its last values, so the rules read them through the `igs:ig_leader:*` recording rules, which join on `igs_scheduler_leader == 1`. Do the same in ad-hoc queries.
@@ -922,6 +923,14 @@ The planner runs each scheduled profile at its tier's interval, and its profile 
 Media files are downloaded only with `ig.limits.include_media` (D5: metadata always, files once the analysis service exists). Instagram's CDN URLs expire within hours, so a backlog on `igs.task.media` turns into failed downloads (`IgsIgMediaDownloadsFailing`). Scale the downloader, or check the CDN responses.
 
 The hand-off is the contract's (`securebrand.media.v1`, REQ-019 slice 2). The downloader announces each stored file on `content.media.ready.v1`, with its deadline and `media.required_consumers` (registry names: `sb-analysis`). The janitor deletes it once each of them acknowledged it on `content.media.processed.v1` (processed, failed for good, or skipped), and records the deletion on `content.media.deleted.v1`. After a retryable failure it announces the file again, at most 3 times. Every file has a deadline: `media.ttl`, 72 h by default and never under 24 h (the contract; 0 means 72 h). `IgsIgMediaTTLExpiries` means the analysis service did not keep up with `content.media.ready.v1`, or its acks did not arrive. Acks for other collectors' media, on the same topic, are skipped.
+
+## Posts without files
+
+`igs_post_files_total{kind,files}` counts every post whose page was read by a job that fetches files: `queued` when each of its pictures and videos has a file to fetch, `missing` when one has none. A video's still picture doesn't count for the video. Posts older than 7 days (`ig.schedule.post_refresh_window`) aren't counted: of their videos only the still picture is fetched (`limits.backfill_video_policy: thumbnail`). `IgsIgPostFilesMissing` fires when more than one in five posts of a kind (photo, carousel, video, reel), and at least 20 in 3 hours, miss one.
+
+Nothing fails in that case, so no other alert sees it: until 2 January 2027 no reel and no video was ever fetched that way. Look at what the pages hold now (`igsctl raw shapes --query post_page`), and at `video_versions` and `image_versions2` in them. The rows are in `media`, `status = 'discovered'`, with the variant each has; which variant is fetched under which `video_policy` is `wanted` in `internal/ig/stage/deps.go`.
+
+Files that were missed aren't fetched later by themselves: the addresses run out within days. A post whose page is read again within its 7 days gets its files then.
 
 ## Capacity and sizing
 

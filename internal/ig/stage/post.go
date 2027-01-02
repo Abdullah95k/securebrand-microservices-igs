@@ -481,6 +481,7 @@ func (s *PostStage) publish(ctx context.Context, t *igstaskv1.Task, sc *igstaskv
 	if err := b.Wait(ctx); err != nil {
 		return retry(t, "", "30s", "produce: "+err.Error(), c), true
 	}
+	d.postFiles(t, p, res.Media)
 	d.Discovery.Post(p)
 	c["posts_detailed"]++
 	c["media"] += int64(len(res.Media))

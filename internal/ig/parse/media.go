@@ -58,8 +58,9 @@ type MediaCtx struct {
 
 // Renditions maps one media object's image candidates and video versions
 // to media rows (ADR 0005 §7): the largest image is "original", the
-// smallest "thumbnail"; videos are "sd" and "hd" by size. A video's still
-// image is its thumbnail.
+// smallest "thumbnail"; videos are "sd" and "hd" by size, and "hd" alone
+// when there is one version only. A post page gives its video's one address
+// three times, with no size. A video's still image is its thumbnail.
 func Renditions(m gjson.Result, mc MediaCtx) []*igv1.Media {
 	pk := walk.First(m, "pk", "id").String()
 	if i := strings.IndexByte(pk, '_'); i > 0 {

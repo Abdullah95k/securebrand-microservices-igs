@@ -52,7 +52,9 @@ func TestListFirstCommands(t *testing.T) {
 				t.Errorf("%s: %v, want %v in %s", k, got[k], v, out)
 			}
 		}
-		if strings.Contains(strings.ToLower(out), "brand") || strings.Contains(out, "888") {
+		// The accounts' numbers and the posts': "888" alone stands in many a
+		// fraction of an hour.
+		if strings.Contains(strings.ToLower(out), "brand") || strings.Contains(out, "88800") || strings.Contains(out, "88900") {
 			t.Errorf("the output names an account or a post: %s", out)
 		}
 	}

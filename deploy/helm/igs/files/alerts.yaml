@@ -514,6 +514,23 @@ groups:
             climb) and raise the component's resources.limits.memory if its
             load explains it.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#memory-near-limit
+      - alert: IgsIgPostFilesMissing
+        # Until 2 January 2027 no reel and no video had a file, and nothing
+        # said so: a file that is never asked for doesn't fail. By kind, as
+        # photos alone would hide it. At least 20 such posts.
+        expr: |
+          sum by (kind) (increase(igs_post_files_total{files="missing"}[3h]))
+            / clamp_min(sum by (kind) (increase(igs_post_files_total[3h])), 1e-9) > 0.20
+            and sum by (kind) (increase(igs_post_files_total{files="missing"}[3h])) >= 20
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the posts read ({{ $labels.kind }}) have a picture or video without a file to fetch"
+          description: >-
+            Their pages were read, but igs found no file to ask for, so the
+            analysis never sees it. Instagram's pages may name the files in
+            another way than the parser knows.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-igs/blob/main/docs/runbooks/igs-operations.md#posts-without-files
       - alert: IgsIgMediaDownloadsFailing
         expr: |
           sum(rate(igs_media_download_total{outcome="failed"}[1h]))

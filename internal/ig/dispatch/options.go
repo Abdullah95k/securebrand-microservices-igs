@@ -57,9 +57,7 @@ func Limits(cfg *config.Config, o CrawlOptions) (*igstaskv1.Limits, error) {
 	set(&l.IncludeMedia, o.IncludeMedia)
 	l.ListFirst = cfg.IG.ListFirst.Enabled && o.ListFirst != nil && *o.ListFirst
 	if o.VideoPolicy != nil {
-		vp, ok := map[string]igstaskv1.VideoPolicy{"none": igstaskv1.VideoPolicy_VIDEO_POLICY_NONE,
-			"thumbnail": igstaskv1.VideoPolicy_VIDEO_POLICY_THUMBNAIL, "sd": igstaskv1.VideoPolicy_VIDEO_POLICY_SD,
-			"hd": igstaskv1.VideoPolicy_VIDEO_POLICY_HD}[*o.VideoPolicy]
+		vp, ok := task.VideoPolicy(*o.VideoPolicy)
 		if !ok {
 			return nil, errors.New("video_policy must be none, thumbnail, sd or hd")
 		}

@@ -15,8 +15,11 @@ import (
 	mediav1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/media/v1"
 
 	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/fakeig"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/httpapi"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/api"
+	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/dispatch"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/normalize"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/ig/topics"
 )
@@ -44,8 +47,7 @@ func TestMediaPipeline(t *testing.T) {
 			t.Fatal(err)
 		}
 		var pending int
-		_ = s.DB.QueryRow(ctx, `SELECT count(*) FROM media WHERE status = 'discovered' AND user_pk = $1 AND owner_type = 'post'
-			AND variant IN ('original','sd','thumbnail')`, p.PK).Scan(&pending)
+		_ = s.DB.QueryRow(ctx, `SELECT count(*) FROM media WHERE status = 'discovered' AND user_pk = $1 AND owner_type = 'post'`, p.PK).Scan(&pending)
 		if ready > 0 && pending == 0 {
 			break
 		}
@@ -53,6 +55,21 @@ func TestMediaPipeline(t *testing.T) {
 			t.Fatalf("media not downloaded: %d ready, %d discovered", ready, pending)
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+	// Every reel has its video, and every picture and video of a carousel is
+	// there: the pages give a video's one address three times.
+	for name, q := range map[string]string{
+		"reels": `SELECT count(*), count(*) FILTER (WHERE EXISTS (SELECT 1 FROM media m WHERE m.media_pk = p.media_pk AND m.kind = 'reel' AND m.status = 'ready'))
+			FROM posts p WHERE p.owner_pk = $1 AND p.product_type = 'clips' AND p.status = 'visible'`,
+		"videos in carousels": `SELECT count(*), count(*) FILTER (WHERE status = 'ready') FROM media WHERE user_pk = $1 AND kind = 'video' AND parent_media_pk IS NOT NULL`,
+	} {
+		var all, with int
+		if err := s.DB.QueryRow(ctx, q, p.PK).Scan(&all, &with); err != nil {
+			t.Fatal(err)
+		}
+		if all == 0 || with != all {
+			t.Fatalf("%s: %d of %d have their video", name, with, all)
+		}
 	}
 	// fakeig signs its CDN URLs for days, as Instagram does: none may be
 	// found expired before its download.
@@ -375,4 +392,50 @@ func TestCommenterAvatars(t *testing.T) {
 			t.Fatalf("%d of %d commenter pictures downloaded", ready, rows)
 		}
 	}
+}
+
+// A first read fetches the videos of the last days only. Of an older post's
+// video it takes the still picture (limits.backfill_video_policy).
+func TestFirstReadLeavesOldVideos(t *testing.T) {
+	sp := spec()
+	sp.Profiles, sp.PostsPerProfile = 1, 24
+	window := time.Since(fakeig.Epoch) + 5*24*time.Hour
+	s := Start(t, Options{Spec: sp, Config: func(c *config.Config) {
+		c.IG.Limits.IncludeMedia = true
+		c.IG.Schedule.PostRefreshWindow = window
+	}})
+	s.StartMedia(t)
+	ctx := context.Background()
+	p := s.World.Profiles()[0]
+	client, err := dispatch.SystemClient(ctx, s.DB, "igsctl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Dispatch.Register(ctx, s.Cfg, dispatch.Registration{ClientID: client, Ref: "u:" + p.Username, Tier: "warm", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Wait(t, 3*time.Minute, r.Backfill.ID.String())[r.Backfill.ID.String()]; st.Counters["media_queued"] == 0 {
+		t.Fatalf("no media queued: %v", st.Counters)
+	}
+	const q = `SELECT count(*) FILTER (WHERE m.variant = 'hd' AND p.taken_at > $2), count(*) FILTER (WHERE m.variant = 'hd' AND p.taken_at > $2 AND m.status = 'ready'),
+			count(*) FILTER (WHERE m.variant = 'hd' AND p.taken_at <= $2), count(*) FILTER (WHERE m.variant = 'hd' AND p.taken_at <= $2 AND m.status <> 'discovered'),
+			count(*) FILTER (WHERE m.variant <> 'hd' AND m.status <> 'ready')
+		FROM media m JOIN posts p ON p.media_pk = coalesce(m.parent_media_pk, m.media_pk) WHERE m.user_pk = $1 AND m.owner_type = 'post'`
+	var recent, recentReady, old, oldTouched, pictures int
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		if err := s.DB.QueryRow(ctx, q, p.PK, time.Now().Add(-window)).Scan(&recent, &recentReady, &old, &oldTouched, &pictures); err != nil {
+			t.Fatal(err)
+		}
+		if recent > 0 && recentReady == recent && pictures == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d recent videos ready, %d pictures not", recentReady, recent, pictures)
+		}
+	}
+	if old == 0 || oldTouched != 0 {
+		t.Fatalf("%d of %d old videos were fetched", oldTouched, old)
+	}
+	t.Logf("%d recent videos fetched, %d old ones left", recent, old)
 }
