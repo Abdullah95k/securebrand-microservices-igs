@@ -630,3 +630,5 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - **Now** `ig.discovery.order: evidence` checks only those 5,925 and their like, those with the most evidence first. The default stays `sightings`, as before. The weights are settings (`ig.discovery.evidence`), to be set after the first 1,000 checks; `igsctl discovery evidence` counts what they found.
     - **For the platform:** migrations `00025_discovery_evidence.sql` (one column, one small index) and `00026_discovery_arabic_names.sql` (fills the column from the stored posts). No topic, field or event changes. No request to Instagram until checks are switched on (`min_priority`).
     - How it works: [Which name is checked first](../runbooks/igs-operations.md#which-name-is-checked-first).
+    - Merged in #185 (`75fa4ce`).
+  - **The list's small picture only for photos and carousels (2 Jan, asked by the analysis).** A reel's or video's was fetched for nobody, about 400 files an hour. Its still picture still comes with its page. For the platform: `variant` `list` no longer comes with the role THUMBNAIL. No setting, migration, topic or field.

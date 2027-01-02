@@ -19,7 +19,6 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"golang.org/x/time/rate"
 
-	commonv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/common/v1"
 	igv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/ig/v1"
 	igstaskv1 "github.com/abdullah95k/securebrand-microservices-igs/gen/go/securebrand/igs/task/v1"
 	"github.com/abdullah95k/securebrand-microservices-igs/internal/config"
@@ -445,8 +444,6 @@ func wanted(m *igv1.Media, vp igstaskv1.VideoPolicy, has variants) bool {
 		return sd || (hd && !has[m.SourceMediaId]["hd"])
 	case "thumbnail":
 		return vp != igstaskv1.VideoPolicy_VIDEO_POLICY_NONE
-	case parse.ListVariant:
-		return m.Kind != commonv1.MediaKind_MEDIA_KIND_THUMBNAIL || vp != igstaskv1.VideoPolicy_VIDEO_POLICY_NONE
 	}
 	return true
 }

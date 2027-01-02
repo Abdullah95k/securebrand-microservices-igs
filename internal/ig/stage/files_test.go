@@ -59,15 +59,12 @@ func TestVideoOfOneVersionIsFetched(t *testing.T) {
 		}
 	}
 
-	// A list's picture of a reel is a still picture too; a photo's is always
-	// wanted.
-	for _, video := range []bool{true, false} {
-		ms := []*igv1.Media{parse.ListPicture("https://cdn.example/l.jpg", video, parse.MediaCtx{MediaPK: 1})}
-		if none, sd := fetched(ms, policyNone), fetched(ms, policySD); sd != "list" || (none == "") != video {
-			t.Errorf("a list's picture (video %v): %q under none, %q under sd", video, none, sd)
-		}
+	// A list's picture of a photo is wanted under every policy for videos.
+	ms := []*igv1.Media{parse.ListPicture("https://cdn.example/l.jpg", parse.MediaCtx{MediaPK: 1})}
+	if none, sd := fetched(ms, policyNone), fetched(ms, policySD); sd != "list" || none != "list" {
+		t.Errorf("a list's picture: %q under none, %q under sd", none, sd)
 	}
-	if m := parse.ListPicture("", false, parse.MediaCtx{MediaPK: 1}); m != nil {
+	if m := parse.ListPicture("", parse.MediaCtx{MediaPK: 1}); m != nil {
 		t.Errorf("a picture the list doesn't show: %v", m)
 	}
 

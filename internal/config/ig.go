@@ -263,8 +263,8 @@ type IGListFirst struct {
 	// HoldRestingShare > 0: none is handed out while more than that share of
 	// a static proxy tier's exits rest (needs ig.share_exit_rests).
 	HoldRestingShare float64 `koanf:"hold_resting_share"`
-	// Pictures takes the picture a list shows of a new post at once, as the
-	// rendition "list". The page's own come with the page, as without it.
+	// Pictures takes the picture a list shows of a new photo or carousel at
+	// once, as the rendition "list". The page's own come with the page, as without it.
 	Pictures bool `koanf:"pictures"`
 }
 

@@ -499,9 +499,10 @@ ig:
     pages_per_hour: 1000         # page loads they may take; 70 exits have room for about 1,800 an hour in all
     max_in_flight: 300           # handed out and not read yet
     hold_resting_share: 0.5      # none handed out while more of the exits rest (0: always)
-    # The small picture that a list shows of a new post is taken at once, as
-    # the variant "list"; the page's own come with the page all the same
-    # (owner, 2 Jan 2027). One more small file a post, and no request more.
+    # The small picture that a list shows of a new photo or carousel is taken
+    # at once, as the variant "list"; the page's own come with the page all
+    # the same (owner, 2 Jan 2027). One more small file, no request more. A
+    # reel or video has none: nobody reads its still picture.
     pictures: false
   # A second group of proxy addresses (owner, 2 Jan 2027, D-233), which
   # other customers use too. It takes only the work named here, through its
