@@ -299,7 +299,7 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 			}
 		}
 		switch {
-		case !res.PageInfo.HasNext || res.PageInfo.EndCursor == "":
+		case res.Ends():
 			finished, complete = true, true
 		case maxC > 0 && t.ItemsSeen+st.ItemsSeen >= maxC:
 			finished, capped = true, true
@@ -327,10 +327,12 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 			st.Extra = map[string]string{}
 		}
 		st.Extra["page"] = "1"
-		if embedded.PageInfo.Found {
+		if len(embedded.Comments) == 0 && embedded.Ends() && sc.ReportedCommentCount > 0 {
+			// The page embedded no comments, though it says that the post has
+			// some: read the first page by query, whatever the page says of
+			// the list's end.
+		} else if embedded.PageInfo.Found {
 			next(embedded, n, older)
-		} else if len(embedded.Comments) == 0 && sc.ReportedCommentCount > 0 {
-			// The page embedded no comments: read the first page by query.
 		} else {
 			finished, complete = true, true
 		}
@@ -379,7 +381,22 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 		for _, f := range rep.Optional {
 			metrics.ParseMissingField.WithLabelValues("comments", f).Inc()
 		}
-		if !rep.OK() {
+		// An error beside the list: where it ends says nothing. One more
+		// visitor is asked for the same page before that counts.
+		broken := res.Broken && res.Ends()
+		if broken && !confirm(&st, commentsList, id.Endpoint.Exit()) {
+			c["comment_lists_broken"]++
+			_ = d.saveCkpt(ctx, t, st, c)
+			if d.elsewhere(ctx, "post", &id, "list_unsure", c, &hops) {
+				if o := boot(); o != nil {
+					return *o
+				}
+				continue
+			}
+			return retry(t, st.Cursor, "30s", "comments: an error beside the list, to be confirmed on another exit", c)
+		}
+		settle(&st, commentsList)
+		if !broken && !rep.OK() {
 			metrics.ParseTotal.WithLabelValues("comments", "1", "drift").Inc()
 			return classOutcome(t, detect.SchemaDrift, fmt.Sprint(rep.Missing), st.Cursor, c)
 		}
@@ -403,6 +420,12 @@ func (s *PostStage) Run(ctx context.Context, t *igstaskv1.Task) Outcome {
 		seen(res)
 		st.Pages++
 		st.Walls, st.WallCursor = 0, ""
+		if broken {
+			// The same from a second one: the comments behind it are unread,
+			// so the post is no more complete than one behind a wall.
+			truncated = true
+			break
+		}
 		next(res, n, older)
 		if err := d.saveCkpt(ctx, t, st, c); err != nil {
 			slog.Warn("post: checkpoint save failed", "err", err)
@@ -488,6 +511,10 @@ func (s *PostStage) publish(ctx context.Context, t *igstaskv1.Task, sc *igstaskv
 	c["media_queued"] += n
 	return Outcome{}, false
 }
+
+// commentsList is the checkpoint's key for a comment list with an error
+// beside it (confirm).
+const commentsList = "comments_list"
 
 // confirmGone counts a page that answered "no such post" on exit, and says
 // whether that settles it: a second exit saw the same (what an exit shows

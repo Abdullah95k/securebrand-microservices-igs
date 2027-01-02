@@ -319,6 +319,9 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		if !post.Gated {
 			holder["if_not_gated_logged_out"] = mediaJSON(post, true, s.cdn())
 			holder["comments_connection"] = s.commentPage(post, 0, CommentPageSize, "")
+			if post.broken != nil && post.broken.inPage {
+				holder["comments_connection"] = emptyConnection()
+			}
 		}
 		data = map[string]any{"xig_polaris_media": holder}
 		switch post.Page {
@@ -599,6 +602,15 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if post.broken.due(offset) {
+			out := data(map[string]any{"xig_polaris_media": map[string]any{"pk": str(pk), "comments_connection": emptyConnection()}})
+			if post.broken.withError {
+				out["errors"] = []any{map[string]any{"message": "A server error field_exception occurred. Check server logs for details.",
+					"severity": "ERROR", "path": []any{"xig_polaris_media", "comments_connection", "edges"}}}
+			}
+			write(w, out)
+			return
+		}
 		write(w, data(map[string]any{"xig_polaris_media": map[string]any{"pk": str(pk),
 			"comments_connection": s.commentPage(post, offset, s.pageSize(vars, CommentPageSize), id.lsd)}}))
 	case OpReels:
@@ -677,13 +689,18 @@ func (s *Server) emptyList(w http.ResponseWriter, p *Profile, offset, size int, 
 	if !empty {
 		return false
 	}
-	out := data(wrap(map[string]any{"edges": []any{}, "page_info": map[string]any{"has_next_page": false, "end_cursor": nil}}))
+	out := data(wrap(emptyConnection()))
 	if withError {
 		out["errors"] = []any{map[string]any{"message": "A server error field_exception occurred. Check server logs for details.",
 			"severity": "ERROR", "path": append(path, "edges")}}
 	}
 	write(w, out)
 	return true
+}
+
+// emptyConnection is a list without an entry that ends there.
+func emptyConnection() map[string]any {
+	return map[string]any{"edges": []any{}, "page_info": map[string]any{"has_next_page": false, "end_cursor": nil}}
 }
 
 func (s *Server) writeGrid(w http.ResponseWriter, p *Profile, offset, size int, id *ident, wrap func(any) any) {

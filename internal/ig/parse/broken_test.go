@@ -37,4 +37,9 @@ func TestListBroken(t *testing.T) {
 	if res, _ := Reels(reels); !res.Broken || !res.Ends() {
 		t.Errorf("reels: %+v", res)
 	}
+	comments := []gjson.Result{gjson.Parse(`{"data":{"xig_polaris_media":{"pk":"1","comments_connection":{"edges":[],"page_info":{"has_next_page":false,"end_cursor":null}}}},
+		"errors":[{"path":["xig_polaris_media","comments_connection","edges"]}]}`)}
+	if res, rep := Comments(comments, CommentContext{MediaPK: 1}); !res.Broken || !res.Ends() || !rep.OK() {
+		t.Errorf("comments: %+v (%v)", res, rep.Missing)
+	}
 }

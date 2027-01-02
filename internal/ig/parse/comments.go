@@ -21,7 +21,12 @@ type CommentsResult struct {
 	PageInfo walk.PageInfo
 	// NodeNull: the post is gone (the query answered a null media).
 	NodeNull bool
+	// Broken: as GridResult.Broken.
+	Broken bool
 }
+
+// Ends reports whether no page follows.
+func (r CommentsResult) Ends() bool { return !r.PageInfo.HasNext || r.PageInfo.EndCursor == "" }
 
 var commentConnections = []string{"comments_connection", "xdt_api__v1__media__media_id__comments__connection", "edge_media_to_parent_comment"}
 
@@ -57,6 +62,7 @@ func comments(parts []gjson.Result, cc CommentContext) (CommentsResult, walk.Rep
 		}
 	}
 	res.PageInfo = walk.FindPageInfo(parts, commentConnections)
+	res.Broken = listBroken(parts, commentConnections, len(res.Comments) == 0)
 	return res, rep
 }
 

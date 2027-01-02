@@ -614,3 +614,7 @@ From the readiness pack (2026-11-05, a read-only review for the master session; 
     - Merged in #181 (`e6ccbd7`).
   - **The analysis makes our picture IDs itself (2 Jan).** It reads a post's small picture from the list and the large one from its page once, and finds the pair by ID: `<pk>|list` with `<pk>|original` for a photo or carousel, and with `<pk>|thumbnail` for a reel or video. A test now holds these IDs as they are. Changing them needs the analysis first.
   - **Videos since #179 went live (the platform's count, 15:30 to about 17:00):** 433 reels have their video, 126 are older than 7 days and have only their still picture, as decided, 2 may still have been waiting, and none is without its file by accident.
+  - **Comments that an empty list hid (2 Jan).** igs took two kinds of empty comment list for the end of a post's comments, and called the post complete:
+    - a page that says the post has comments and holds none of them. Now they are read by query;
+    - a list with an error beside it. Now it is asked for once more through another exit. If the same comes back, the post counts as `truncated`.
+    - It costs one question for each such post. No setting, migration, topic or field; jobs count `comment_lists_broken`. How many posts it touched isn't known yet: the platform counts it.
